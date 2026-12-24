@@ -141,6 +141,12 @@
               <button id="later" title="演唱延后 50 ms">+</button>
               <button id="realign" title="恢复初始对齐">复位</button>
             </div>
+            <div class="take-key">
+              <button id="keyDown" title="参考音高降 1 半音">−</button>
+              <span id="duetKey" title="当前双轨移调">原调</span>
+              <button id="keyUp" title="参考音高升 1 半音">+</button>
+              <button id="keyAuto" title="自动匹配移调并重新对齐时间">自动匹配</button>
+            </div>
             <div class="take-actions">
               <button id="saveTake" title="保存本次录音 WAV"><i data-i="download"></i></button>
               <button id="closeTake" title="清除演唱并退出对比"><i data-i="close"></i></button>
@@ -160,6 +166,7 @@
           <input id="minConfidence" type="range" min="0" max="100" step="1" value="0">
           <output id="threshold" for="minConfidence">0%</output>
           <button id="showConfidence" aria-pressed="false" title="在轨迹上标注每个音符的平均置信度"><span>%</span>标注</button>
+          <button id="ktvPreset" aria-pressed="false" title="KTV 预设：80 Hz 低音过滤 + 35% 置信度">KTV</button>
         </div>
         <div class="tools">
           <button role="switch" aria-checked="true" id="spectrum"><span class="switch"></span>频谱图</button>
@@ -370,6 +377,9 @@
     <label class="pref">低音过滤 <select id="cutoff"><option value="0">关闭</option><option value="80">忽略 80 Hz 以下</option><option value="100">忽略 100 Hz 以下</option><option value="125">忽略 125 Hz 以下</option><option value="150">忽略 150 Hz 以下</option><option value="180">忽略 180 Hz 以下</option></select></label>
     <label class="pref">音符名称 <input type="checkbox" id="labels"></label>
     <label class="pref">电平曲线（dBFS）<input type="checkbox" id="energy"></label>
+    <label class="pref">音准容差 <select id="tolerance"><option value="25">±25 ct（严格）</option><option value="50">±50 ct（标准）</option><option value="75">±75 ct（宽松）</option></select></label>
+    <label class="pref">双轨对比忽略八度<input type="checkbox" id="ignoreOctave"></label>
+    <label class="pref">双轨导入自动匹配调性<input type="checkbox" id="autoKeyShift"></label>
     <label class="pref" id="uiScaleRow" hidden>界面缩放 <select id="uiScale"><option value="auto">自动适配</option><option value="0.75">75%</option><option value="0.85">85%</option><option value="0.9">90%</option><option value="1">100%</option><option value="1.1">110%</option><option value="1.2">120%</option></select></label>
     <label class="pref">字体大小 <select id="fontSize"><option value="compact">紧凑</option><option value="normal">标准</option><option value="large">偏大</option><option value="xlarge">特大</option></select></label>
     <label class="pref" id="mdxDeviceRow" hidden>AI 加速设备 <select id="mdxDevice"><option value="-2">自动（独显优先）</option><option value="-1">仅 CPU（兼容模式）</option></select></label>

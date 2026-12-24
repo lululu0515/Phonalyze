@@ -502,6 +502,6 @@
       }
       refreshQueue();processQueue();
     }
-    return {monitor,run,decode,enqueue,storePosition,loadExample,isBusy:()=>busy,modelReady:()=>modelReady};
+    return {monitor,run,decode,enqueue,storePosition,loadExample,choose,isBusy:()=>busy,modelReady:()=>modelReady};
   };
 })();

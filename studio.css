@@ -267,10 +267,10 @@ body.focus .summary:before { display:none }
 .pitch-filter + .tools { margin-left:0 }
 #minConfidence { width:clamp(80px,10vw,168px); --fill:var(--signal); cursor:pointer; touch-action:pan-y }
 #threshold { width:4ch; text-align:right; color:var(--signal); font:600 13px var(--num); font-variant-numeric:tabular-nums }
-#showConfidence { gap:5px; height:29px; padding:0 9px; border-radius:var(--radius-control); border:1px solid var(--line); color:var(--secondary); font-size:var(--font-label) }
+#showConfidence,#ktvPreset { gap:5px; height:29px; padding:0 9px; border-radius:var(--radius-control); border:1px solid var(--line); color:var(--secondary); font-size:var(--font-label) }
 #showConfidence span { font-weight:700 }
-#showConfidence:hover { border-color:var(--accent) }
-#showConfidence[aria-pressed=true] { background:var(--selected); color:var(--accent-soft); border-color:var(--accent-deep) }
+#showConfidence:hover,#ktvPreset:hover { border-color:var(--accent) }
+#showConfidence[aria-pressed=true],#ktvPreset[aria-pressed=true] { background:var(--selected); color:var(--accent-soft); border-color:var(--accent-deep) }
 @media(max-width:1150px) {
   .toolbar h2,.toolbar>.divider { display:none }
   .pitch-filter { gap:6px }

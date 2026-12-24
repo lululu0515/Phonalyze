@@ -21,7 +21,7 @@
 #duetStats { font-size:12px; margin:0 5px }
 #takeTools { flex-basis:100%; flex-wrap:wrap; gap:6px 12px; padding-bottom:2px }
 #takeTools button { padding:0 7px }
-#listenModes,#mixLevel,.take-offset,.take-actions { display:flex; align-items:center; gap:5px }
+#listenModes,#mixLevel,.take-offset,.take-key,.take-actions { display:flex; align-items:center; gap:5px }
 #listenModes { gap:2px; background:var(--bg); padding:3px; border:1px solid var(--line); border-radius:9px }
 #listenModes button { border:0; height:27px; padding:0 12px; color:var(--secondary); background:none; border-radius:6px; font-weight:500 }
 #listenModes button:hover { background:color-mix(in srgb,var(--fg) 5%,transparent); color:var(--fg) }
@@ -35,6 +35,7 @@
 #refPercent { width:34px; color:var(--signal); font:600 12px var(--num) }
 .take-actions { padding-left:10px; border-left:1px solid color-mix(in srgb,var(--fg) 13%,transparent) }
 #duetOffset { font:13px var(--num); background:var(--bg); border:1px solid var(--line); border-radius:6px; width:84px; padding:5px; text-align:right }
+#duetKey { min-width:38px; text-align:center; font:600 12px var(--num); color:var(--accent-soft) }
 #practice #endSing { display:none; color:var(--danger); background:color-mix(in srgb,var(--danger) 8%,transparent); border-color:color-mix(in srgb,var(--danger) 30%,transparent) }
 .singing #practice #endSing { display:inline-flex }
 .singing #takeTools,.listening #practice { display:none }

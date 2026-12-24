@@ -59,6 +59,35 @@ test('compare overlapping voiced frames only, preserving actual pitch error',()=
   take.offset=12;
   assert.equal(Duet.measure(ref,take).match,null);
 });
+test('alignWithKey detects semitone shifts and preserves zero shift when unshifted',()=>{
+  const ref=melody(0);
+  for(const shift of [-4,3]){
+    const take=melody(.35,shift);
+    const matched=Duet.alignWithKey(ref,take,6);
+    assert.ok(matched);
+    assert.equal(matched.shift,shift);
+    assert.ok(Math.abs(matched.offset+.35)<.03);
+  }
+  const same=Duet.alignWithKey(ref,melody(.25,0),6);
+  assert.ok(same);
+  assert.equal(same.shift,0);
+});
+test('measure respects key shift, custom tolerance and opt-in ignoreOctave',()=>{
+  const ref=melody(0);
+  const shifted=melody(0,3.35);
+  shifted.offset=0;
+  shifted.shift=3;
+  assert.equal(Duet.measure(ref,shifted,{tolerance:50}).match,100);
+  assert.equal(Duet.measure(ref,shifted,{tolerance:25}).match,0);
+  assert.ok(Math.abs(Duet.measure(ref,shifted,{tolerance:50}).mean-35)<.01);
+
+  const octave=melody(0,12.1);
+  octave.offset=0;
+  assert.equal(Duet.measure(ref,octave).match,0);
+  assert.equal(Duet.measure(ref,octave,{tolerance:25,ignoreOctave:true}).match,100);
+  assert.ok(Math.abs(Duet.signedErrorCents(72.1,60,false)-1210)<.01);
+  assert.ok(Math.abs(Duet.signedErrorCents(72.1,60,true)-10)<.01);
+});
 test('vocal preview lifts quiet material with headroom and preserves the capture',async()=>{
   const samples=new Float32Array([0,.25,-.2]);
   const raw=Music.wave(samples,44100);

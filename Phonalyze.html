@@ -707,10 +707,10 @@ body.focus .summary:before { display:none }
 .pitch-filter + .tools { margin-left:0 }
 #minConfidence { width:clamp(80px,10vw,168px); --fill:var(--signal); cursor:pointer; touch-action:pan-y }
 #threshold { width:4ch; text-align:right; color:var(--signal); font:600 13px var(--num); font-variant-numeric:tabular-nums }
-#showConfidence { gap:5px; height:29px; padding:0 9px; border-radius:var(--radius-control); border:1px solid var(--line); color:var(--secondary); font-size:var(--font-label) }
+#showConfidence,#ktvPreset { gap:5px; height:29px; padding:0 9px; border-radius:var(--radius-control); border:1px solid var(--line); color:var(--secondary); font-size:var(--font-label) }
 #showConfidence span { font-weight:700 }
-#showConfidence:hover { border-color:var(--accent) }
-#showConfidence[aria-pressed=true] { background:var(--selected); color:var(--accent-soft); border-color:var(--accent-deep) }
+#showConfidence:hover,#ktvPreset:hover { border-color:var(--accent) }
+#showConfidence[aria-pressed=true],#ktvPreset[aria-pressed=true] { background:var(--selected); color:var(--accent-soft); border-color:var(--accent-deep) }
 @media(max-width:1150px) {
   .toolbar h2,.toolbar>.divider { display:none }
   .pitch-filter { gap:6px }
@@ -957,7 +957,7 @@ body:not(.listening) #insights:has(+ #lyricStrip:not([hidden])) {
 #duetStats { font-size:12px; margin:0 5px }
 #takeTools { flex-basis:100%; flex-wrap:wrap; gap:6px 12px; padding-bottom:2px }
 #takeTools button { padding:0 7px }
-#listenModes,#mixLevel,.take-offset,.take-actions { display:flex; align-items:center; gap:5px }
+#listenModes,#mixLevel,.take-offset,.take-key,.take-actions { display:flex; align-items:center; gap:5px }
 #listenModes { gap:2px; background:var(--bg); padding:3px; border:1px solid var(--line); border-radius:9px }
 #listenModes button { border:0; height:27px; padding:0 12px; color:var(--secondary); background:none; border-radius:6px; font-weight:500 }
 #listenModes button:hover { background:color-mix(in srgb,var(--fg) 5%,transparent); color:var(--fg) }
@@ -971,6 +971,7 @@ body:not(.listening) #insights:has(+ #lyricStrip:not([hidden])) {
 #refPercent { width:34px; color:var(--signal); font:600 12px var(--num) }
 .take-actions { padding-left:10px; border-left:1px solid color-mix(in srgb,var(--fg) 13%,transparent) }
 #duetOffset { font:13px var(--num); background:var(--bg); border:1px solid var(--line); border-radius:6px; width:84px; padding:5px; text-align:right }
+#duetKey { min-width:38px; text-align:center; font:600 12px var(--num); color:var(--accent-soft) }
 #practice #endSing { display:none; color:var(--danger); background:color-mix(in srgb,var(--danger) 8%,transparent); border-color:color-mix(in srgb,var(--danger) 30%,transparent) }
 .singing #practice #endSing { display:inline-flex }
 .singing #takeTools,.listening #practice { display:none }
@@ -1321,6 +1322,12 @@ body.film-expanded .film-stage { background:var(--black); padding:0 }
               <button id="later" title="演唱延后 50 ms">+</button>
               <button id="realign" title="恢复初始对齐">复位</button>
             </div>
+            <div class="take-key">
+              <button id="keyDown" title="参考音高降 1 半音">−</button>
+              <span id="duetKey" title="当前双轨移调">原调</span>
+              <button id="keyUp" title="参考音高升 1 半音">+</button>
+              <button id="keyAuto" title="自动匹配移调并重新对齐时间">自动匹配</button>
+            </div>
             <div class="take-actions">
               <button id="saveTake" title="保存本次录音 WAV"><i data-i="download"></i></button>
               <button id="closeTake" title="清除演唱并退出对比"><i data-i="close"></i></button>
@@ -1340,6 +1347,7 @@ body.film-expanded .film-stage { background:var(--black); padding:0 }
           <input id="minConfidence" type="range" min="0" max="100" step="1" value="0">
           <output id="threshold" for="minConfidence">0%</output>
           <button id="showConfidence" aria-pressed="false" title="在轨迹上标注每个音符的平均置信度"><span>%</span>标注</button>
+          <button id="ktvPreset" aria-pressed="false" title="KTV 预设：80 Hz 低音过滤 + 35% 置信度">KTV</button>
         </div>
         <div class="tools">
           <button role="switch" aria-checked="true" id="spectrum"><span class="switch"></span>频谱图</button>
@@ -1550,6 +1558,9 @@ body.film-expanded .film-stage { background:var(--black); padding:0 }
     <label class="pref">低音过滤 <select id="cutoff"><option value="0">关闭</option><option value="80">忽略 80 Hz 以下</option><option value="100">忽略 100 Hz 以下</option><option value="125">忽略 125 Hz 以下</option><option value="150">忽略 150 Hz 以下</option><option value="180">忽略 180 Hz 以下</option></select></label>
     <label class="pref">音符名称 <input type="checkbox" id="labels"></label>
     <label class="pref">电平曲线（dBFS）<input type="checkbox" id="energy"></label>
+    <label class="pref">音准容差 <select id="tolerance"><option value="25">±25 ct（严格）</option><option value="50">±50 ct（标准）</option><option value="75">±75 ct（宽松）</option></select></label>
+    <label class="pref">双轨对比忽略八度<input type="checkbox" id="ignoreOctave"></label>
+    <label class="pref">双轨导入自动匹配调性<input type="checkbox" id="autoKeyShift"></label>
     <label class="pref" id="uiScaleRow" hidden>界面缩放 <select id="uiScale"><option value="auto">自动适配</option><option value="0.75">75%</option><option value="0.85">85%</option><option value="0.9">90%</option><option value="1">100%</option><option value="1.1">110%</option><option value="1.2">120%</option></select></label>
     <label class="pref">字体大小 <select id="fontSize"><option value="compact">紧凑</option><option value="normal">标准</option><option value="large">偏大</option><option value="xlarge">特大</option></select></label>
     <label class="pref" id="mdxDeviceRow" hidden>AI 加速设备 <select id="mdxDevice"><option value="-2">自动（独显优先）</option><option value="-1">仅 CPU（兼容模式）</option></select></label>
@@ -4490,7 +4501,7 @@ initMusic();
       }
       refreshQueue();processQueue();
     }
-    return {monitor,run,decode,enqueue,storePosition,loadExample,isBusy:()=>busy,modelReady:()=>modelReady};
+    return {monitor,run,decode,enqueue,storePosition,loadExample,choose,isBusy:()=>busy,modelReady:()=>modelReady};
   };
 })();
 
@@ -4849,7 +4860,7 @@ initMusic();
   const {at,clamp,note,time,midi}=Music;
   // Positive offsets move the take right on the reference timeline.
   // Score coarse shifts, then refine around the best one without stretching notes.
-  function align(ref,take) {
+  function alignShift(ref,take,shift=0) {
     const step=Math.max(.08,Math.max(ref.duration,take.duration)/3500);
     function sample(t,hop) {
       return Float32Array.from({length:Math.ceil(t.duration/hop)},(_,i)=>at(t,i*hop)?.value||0);
@@ -4864,7 +4875,7 @@ initMusic();
         const end=Math.min(a.length-d,b.length);
         for(let i=Math.max(0,-d);i<end;i++){
           if(!b[i]||!a[i+d])continue;
-          const delta=Math.abs(a[i+d]-b[i]);
+          const delta=Math.abs((a[i+d]+shift)-b[i]);
           const err=Math.min(delta,Math.abs(delta-12)+.3);
           score+=1/(1+err*err)-.24;
           overlap++;
@@ -4879,17 +4890,44 @@ initMusic();
     const base=search(step,-Math.ceil(take.duration/step),Math.ceil(ref.duration/step));
     if(!base)return null;
     const fine=Math.max(.01,step/12);
-    return (search(fine,Math.floor((base.offset-step*2)/fine),Math.ceil((base.offset+step*2)/fine))||base).offset;
+    return search(fine,Math.floor((base.offset-step*2)/fine),Math.ceil((base.offset+step*2)/fine))||base;
   }
-  function measure(ref,take) {
+  function align(ref,take) {
+    return alignShift(ref,take,0)?.offset??null;
+  }
+  function alignWithKey(ref,take,maxShift=6) {
+    let best=null, zeroQuality=-Infinity;
+    for(let shift=-maxShift;shift<=maxShift;shift++){
+      const res=alignShift(ref,take,shift);
+      if(!res)continue;
+      if(shift===0) zeroQuality=res.quality;
+      const adjusted=res.quality+(shift===0?.03:0);
+      if(!best || adjusted>best.adjusted) best={offset:res.offset,shift,quality:res.quality,adjusted};
+    }
+    if(!best)return null;
+    if(best.shift!==0 && zeroQuality>-Infinity && best.quality<zeroQuality+.08){
+      const z=alignShift(ref,take,0);
+      if(z)return {offset:z.offset,shift:0,quality:z.quality};
+    }
+    return {offset:best.offset,shift:best.shift,quality:best.quality};
+  }
+  function signedErrorCents(myVal,targetVal,ignoreOctave=false) {
+    let diff=myVal-targetVal;
+    if(ignoreOctave) diff=((diff+6)%12+12)%12-6;
+    return diff*100;
+  }
+  function measure(ref,take,opts={}) {
+    const shift=take.shift||0;
+    const tol=Number(opts.tolerance)||50;
+    const ignoreOctave=!!opts.ignoreOctave;
     let sum=0,hits=0,count=0;
     for(const f of take.frames) {
       if(!f.value)continue;
       const target=at(ref,take.offset+f.time)?.value;
       if(!target)continue;
-      const err=Math.abs(f.value-target)*100;
+      const err=Math.abs(signedErrorCents(f.value,target+shift,ignoreOctave));
       sum+=err;
-      if(err<=50)hits++;
+      if(err<=tol)hits++;
       count++;
     }
     return {count,seconds:count*take.hop,mean:count?sum/count:null,match:count?100*hits/count:null};
@@ -4902,11 +4940,11 @@ initMusic();
     const gain=peak>.001?clamp(.92/peak,1,6):1;
     return gain===1 && original?original:Music.wave(samples,rate,null,null,gain);
   }
-  globalThis.Duet={align,measure,vocalPreview};
+  globalThis.Duet={align,alignWithKey,signedErrorCents,measure,vocalPreview};
 
   globalThis.createPractice=function({s,audio,studio,showDialog,toast,seek,play,render,showPitch,soundContext,download}){
     const $=id=>document.getElementById(id), dialog=$('dialog'), player=$('takeAudio');
-    let keyWorker=null, mic=null, url=null, ctl=null, recordingRate=1, anchor=null, autoOffset=null;
+    let keyWorker=null, mic=null, url=null, ctl=null, recordingRate=1, anchor=null, autoOffset=null, autoShift=0;
     let listening='ref', keys=null, lastKey;
     function updateKey(){
       const seg=Tonality.at(keys,s.t);
@@ -5014,12 +5052,34 @@ initMusic();
       $('live').disabled=false;
       $('statsView').disabled=false;
     }
+    function shiftText(n){ return n===0?'原调':(n>0?'升 ':'降 ')+Math.abs(n); }
     function report(){
       const take=s.take;
       if(!take || mic)return;
-      const stats=measure(s.track,take);
-      $('duetStats').textContent=stats.count?'±50 ct 内 '+Math.round(stats.match)+'% · 平均偏差 '+Math.round(stats.mean)+' ct':'暂无重合音高';
+      const tol=Number(s.prefs.tolerance)||50;
+      const ignoreOctave=!!s.prefs.ignoreOctave;
+      const shift=take.shift||0;
+      const stats=measure(s.track,take,{tolerance:tol,ignoreOctave});
+      if($('duetKey')) $('duetKey').textContent=shiftText(shift);
+      $('duetStats').textContent=stats.count?'±'+tol+' ct 内 '+Math.round(stats.match)+'% · 平均偏差 '+Math.round(stats.mean)+' ct'+(shift?' · '+shiftText(shift):'')+(ignoreOctave?' · 忽略八度':''):'暂无重合音高';
       $('duetStats').title='仅统计两轨同时有音高的片段 · '+stats.seconds.toFixed(1)+' 秒';
+    }
+    function setShift(next){
+      const take=s.take;
+      if(!take || mic)return;
+      take.shift=clamp(Math.round(next),-6,6);
+      report();render();
+    }
+    function autoKey(){
+      const take=s.take;
+      if(!take || mic || !s.track)return;
+      const res=alignWithKey(s.track,take,6);
+      if(!res)return toast('未找到可靠的移调匹配');
+      autoOffset=res.offset;
+      autoShift=res.shift;
+      take.shift=res.shift;
+      move(res.offset);
+      toast(res.shift?'已自动匹配：'+shiftText(res.shift)+' 半音并对齐时间':'当前与原唱同调，已重新对齐时间');
     }
     function move(offset){
       const take=s.take;
@@ -5057,10 +5117,12 @@ initMusic();
       if(!take)return;
       const f=mic?take.frames.at(-1):at(take,s.t-take.offset);
       const target=at(s.track,mic&&f?take.offset+f.time:s.t);
-      const delta=f?.value && target?.value?Math.round((f.value-target.value)*100):null;
+      const shift=take.shift||0;
+      const tol=Number(s.prefs.tolerance)||50;
+      const delta=f?.value && target?.value?Math.round(signedErrorCents(f.value,target.value+shift,s.prefs.ignoreOctave)):null;
       $('takePitch').textContent=note(f?.value,s.prefs);
       $('takeDelta').textContent=delta==null?'—':(delta>0?'+':'')+delta+' ct';
-      $('takeDelta').classList.toggle('off',delta!=null && Math.abs(delta)>50);
+      $('takeDelta').classList.toggle('off',delta!=null && Math.abs(delta)>tol);
       if(url)sync();
     }
 
@@ -5093,17 +5155,27 @@ initMusic();
           dialog.querySelector('progress').value=p;
         });
         if(job.signal.aborted||ref!==s.track||!dialog.open||!$('takeProgress'))return;
-        const take={name:file.name,duration:data.duration,frames:info.frames,hop:info.hop,rate:1};
+        const take={name:file.name,duration:data.duration,frames:info.frames,hop:info.hop,rate:1,shift:0};
         Music.prepare(take,{...s.prefs,energy:false,minConfidence:0,cutoff:0});
         const pitched=take.frames.some(f=>f.value);
         if(!pitched && !info.voice)throw Error('未检测到演唱音高，请检查录音或更换分析方式');
-        autoOffset=pitched?align(ref,take):null;
+        autoShift=0;
+        if(pitched && s.prefs.autoKeyShift){
+          const matched=alignWithKey(ref,take,6);
+          autoOffset=matched?.offset??null;
+          autoShift=matched?.shift??0;
+          take.shift=autoShift;
+        } else {
+          autoOffset=pitched?align(ref,take):null;
+        }
         take.offset=autoOffset??0;
         const source=info.voice?vocalPreview(info.voice,data.sampleRate):file;
         dialog.close();panel(take);review(source,info.voice?file:null);
         cueTake();
         if(!pitched)toast('分离后未识别出稳定音高，可切换到「导入原音」试听',5000);
-        else toast(autoOffset==null?'未找到可靠匹配，请手动调整偏移':'已按旋律对齐，可微调偏移');
+        else if(autoOffset==null)toast('未找到可靠匹配，请手动调整偏移');
+        else if(take.shift)toast('已自动匹配：'+shiftText(take.shift)+' 半音并对齐时间');
+        else toast('已按旋律对齐，可微调偏移');
       }catch(err){
         if(!job.signal.aborted)showDialog('无法导入录音','<p id="takeError"></p>');
         if($('takeError'))$('takeError').textContent=err.message;
@@ -5206,7 +5278,10 @@ initMusic();
     $('duetOffset').onchange=e=>move(+e.target.value||0);
     $('earlier').onclick=()=>move(s.take.offset-.05);
     $('later').onclick=()=>move(s.take.offset+.05);
-    $('realign').onclick=()=>move(autoOffset);
+    $('realign').onclick=()=>{if(s.take)s.take.shift=autoShift;move(autoOffset)};
+    if($('keyDown')) $('keyDown').onclick=()=>setShift((s.take?.shift||0)-1);
+    if($('keyUp')) $('keyUp').onclick=()=>setShift((s.take?.shift||0)+1);
+    if($('keyAuto')) $('keyAuto').onclick=autoKey;
     $('takeName').onclick=()=>seek(s.take.offset);
     for(const event of ['pause','seeking','ratechange','ended','waiting']){
       audio.addEventListener(event,()=>{
@@ -6853,7 +6928,7 @@ if(typeof module!=='undefined')module.exports=filmProject;
   document.querySelector('.summary').style.setProperty('--scape','url("data:image/svg+xml,'+encodeURIComponent(cover)+'")');
   const plot = $('plot'), wave = $('waveform'), dialog = $('dialog');
   let context, toastTimeout, raf, currentUrl, wantsPlay=false;
-  const defaults = {tuning:440,notation:'sharp',showConfidence:false,smoothing:1,labels:true,energy:false,cutoff:0,minConfidence:0,remember:true,uiScale:'auto',fontSize:'normal'};
+  const defaults = {tuning:440,notation:'sharp',showConfidence:false,smoothing:1,labels:true,energy:false,cutoff:0,minConfidence:0,remember:true,uiScale:'auto',fontSize:'normal',tolerance:50,ignoreOctave:false,autoKeyShift:false,ktvPreset:false,ktvPrev:null};
   let prefs;
   try { prefs = JSON.parse(localStorage.getItem('phonalyze-prefs')); } catch { /* private browsing */ }
   const s = {
@@ -7361,7 +7436,8 @@ if(typeof module!=='undefined')module.exports=filmProject;
     if(!p.keys && s.take) {
       const voice=at(s.take,p.t-s.take.offset);
       if(voice?.value){
-        const diff=n?Math.round((voice.value-n)*100):null;
+        const shift=s.take.shift||0;
+        const diff=n?Math.round(Duet.signedErrorCents(voice.value,n+shift,s.prefs.ignoreOctave)):null;
         tip.innerHTML+='<br><span class="take-tip">演唱 '+note(voice.value,s.prefs)+' · '+voice.hz.toFixed(1)+' Hz'+
           (diff==null?'':' · 相差 '+(diff>0?'+':'')+diff+' ct')+'</span>';
       }
@@ -7522,8 +7598,32 @@ if(typeof module!=='undefined')module.exports=filmProject;
     slider('minConfidence',s.prefs.minConfidence);
     $('threshold').textContent=s.prefs.minConfidence+'%';
     $('showConfidence').setAttribute('aria-pressed',s.prefs.showConfidence);
+    if($('ktvPreset')) $('ktvPreset').setAttribute('aria-pressed',!!s.prefs.ktvPreset);
+  }
+  function applyKtvPreset(on) {
+    if(on) {
+      const prev={cutoff:s.prefs.cutoff,minConfidence:s.prefs.minConfidence};
+      s.prefs={...s.prefs,ktvPreset:true,ktvPrev:prev,cutoff:80,minConfidence:35};
+      if(window.phonalyzeDesktop && studio.modelReady()) studio.choose('mdx');
+      toast('已开启 KTV 预设：80 Hz 低音过滤 + 35% 置信度');
+    } else {
+      const prev=s.prefs.ktvPrev||{cutoff:0,minConfidence:0};
+      s.prefs={...s.prefs,ktvPreset:false,ktvPrev:null,cutoff:prev.cutoff,minConfidence:prev.minConfidence};
+      toast('已关闭 KTV 预设并恢复原参数');
+    }
+    savePrefs();
+    filterControls();
+    if(!s.track)return;
+    prepareSong(s.track);
+    practice.refresh();
+    s.camera=null;
+    if(editor.hidden) insights.load(s.track,s.prefs);
+    pitchSummary();
+    render();
+    videoWorkspace.refresh();
   }
   filterControls();
+  if($('ktvPreset')) $('ktvPreset').onclick=()=>applyKtvPreset(!s.prefs.ktvPreset);
   $('showConfidence').onclick=()=>{
     s.prefs={...s.prefs,showConfidence:!s.prefs.showConfidence};
     filterControls();
@@ -7531,7 +7631,8 @@ if(typeof module!=='undefined')module.exports=filmProject;
     render();
   };
   $('minConfidence').oninput=()=>{
-    s.prefs={...s.prefs,minConfidence:+$('minConfidence').value};
+    const next=+$('minConfidence').value;
+    s.prefs={...s.prefs,minConfidence:next,ktvPreset:s.prefs.ktvPreset&&s.prefs.cutoff>=80&&next>0};
     filterControls();
     if(!s.track)return;
     Music.filterBlocks(s.track,s.prefs.minConfidence);
@@ -7561,6 +7662,9 @@ if(typeof module!=='undefined')module.exports=filmProject;
       $('labels').checked=p.labels;
       $('energy').checked=p.energy;
       $('remember').checked=p.remember;
+      if($('tolerance')) $('tolerance').value=String(Number(p.tolerance)||50);
+      if($('ignoreOctave')) $('ignoreOctave').checked=!!p.ignoreOctave;
+      if($('autoKeyShift')) $('autoKeyShift').checked=!!p.autoKeyShift;
       if($('uiScaleRow')) $('uiScaleRow').hidden=!window.phonalyzeDesktop;
       if($('uiScale')) $('uiScale').value=p.uiScale==null?'auto':String(p.uiScale);
       if($('fontSize')) $('fontSize').value=['compact','normal','large','xlarge'].includes(p.fontSize)?p.fontSize:'normal';
@@ -7588,13 +7692,19 @@ if(typeof module!=='undefined')module.exports=filmProject;
     }
     $('reset').onclick=()=>{pendingDevice=-2;fill(defaults)};
     $('apply').onclick=()=>{
+      const nextCutoff=+$('cutoff').value;
       s.prefs={...s.prefs,tuning:parseInt($('tuning').value),notation:$('notation').value,
                smoothing:+$('smoothing').value,labels:$('labels').checked,
-               energy:$('energy').checked,cutoff:+$('cutoff').value,remember:$('remember').checked,
+               energy:$('energy').checked,cutoff:nextCutoff,remember:$('remember').checked,
+               tolerance:$('tolerance')?+$('tolerance').value:50,
+               ignoreOctave:$('ignoreOctave')?$('ignoreOctave').checked:false,
+               autoKeyShift:$('autoKeyShift')?$('autoKeyShift').checked:false,
+               ktvPreset:s.prefs.ktvPreset&&nextCutoff>=80&&s.prefs.minConfidence>0,
                uiScale:$('uiScale')?$('uiScale').value:'auto',
                fontSize:$('fontSize')?$('fontSize').value:'normal'};
       savePrefs();
       applyDisplayPrefs();
+      filterControls();
       if(isWinDesktop && $('mdxDevice')){
         const next=parseInt($('mdxDevice').value,10);
         if(Number.isFinite(next)){

@@ -2,7 +2,7 @@
   const {at,clamp,note,time,midi}=Music;
   // Positive offsets move the take right on the reference timeline.
   // Score coarse shifts, then refine around the best one without stretching notes.
-  function align(ref,take) {
+  function alignShift(ref,take,shift=0) {
     const step=Math.max(.08,Math.max(ref.duration,take.duration)/3500);
     function sample(t,hop) {
       return Float32Array.from({length:Math.ceil(t.duration/hop)},(_,i)=>at(t,i*hop)?.value||0);
@@ -17,7 +17,7 @@
         const end=Math.min(a.length-d,b.length);
         for(let i=Math.max(0,-d);i<end;i++){
           if(!b[i]||!a[i+d])continue;
-          const delta=Math.abs(a[i+d]-b[i]);
+          const delta=Math.abs((a[i+d]+shift)-b[i]);
           const err=Math.min(delta,Math.abs(delta-12)+.3);
           score+=1/(1+err*err)-.24;
           overlap++;
@@ -32,17 +32,44 @@
     const base=search(step,-Math.ceil(take.duration/step),Math.ceil(ref.duration/step));
     if(!base)return null;
     const fine=Math.max(.01,step/12);
-    return (search(fine,Math.floor((base.offset-step*2)/fine),Math.ceil((base.offset+step*2)/fine))||base).offset;
+    return search(fine,Math.floor((base.offset-step*2)/fine),Math.ceil((base.offset+step*2)/fine))||base;
   }
-  function measure(ref,take) {
+  function align(ref,take) {
+    return alignShift(ref,take,0)?.offset??null;
+  }
+  function alignWithKey(ref,take,maxShift=6) {
+    let best=null, zeroQuality=-Infinity;
+    for(let shift=-maxShift;shift<=maxShift;shift++){
+      const res=alignShift(ref,take,shift);
+      if(!res)continue;
+      if(shift===0) zeroQuality=res.quality;
+      const adjusted=res.quality+(shift===0?.03:0);
+      if(!best || adjusted>best.adjusted) best={offset:res.offset,shift,quality:res.quality,adjusted};
+    }
+    if(!best)return null;
+    if(best.shift!==0 && zeroQuality>-Infinity && best.quality<zeroQuality+.08){
+      const z=alignShift(ref,take,0);
+      if(z)return {offset:z.offset,shift:0,quality:z.quality};
+    }
+    return {offset:best.offset,shift:best.shift,quality:best.quality};
+  }
+  function signedErrorCents(myVal,targetVal,ignoreOctave=false) {
+    let diff=myVal-targetVal;
+    if(ignoreOctave) diff=((diff+6)%12+12)%12-6;
+    return diff*100;
+  }
+  function measure(ref,take,opts={}) {
+    const shift=take.shift||0;
+    const tol=Number(opts.tolerance)||50;
+    const ignoreOctave=!!opts.ignoreOctave;
     let sum=0,hits=0,count=0;
     for(const f of take.frames) {
       if(!f.value)continue;
       const target=at(ref,take.offset+f.time)?.value;
       if(!target)continue;
-      const err=Math.abs(f.value-target)*100;
+      const err=Math.abs(signedErrorCents(f.value,target+shift,ignoreOctave));
       sum+=err;
-      if(err<=50)hits++;
+      if(err<=tol)hits++;
       count++;
     }
     return {count,seconds:count*take.hop,mean:count?sum/count:null,match:count?100*hits/count:null};
@@ -55,11 +82,11 @@
     const gain=peak>.001?clamp(.92/peak,1,6):1;
     return gain===1 && original?original:Music.wave(samples,rate,null,null,gain);
   }
-  globalThis.Duet={align,measure,vocalPreview};
+  globalThis.Duet={align,alignWithKey,signedErrorCents,measure,vocalPreview};
 
   globalThis.createPractice=function({s,audio,studio,showDialog,toast,seek,play,render,showPitch,soundContext,download}){
     const $=id=>document.getElementById(id), dialog=$('dialog'), player=$('takeAudio');
-    let keyWorker=null, mic=null, url=null, ctl=null, recordingRate=1, anchor=null, autoOffset=null;
+    let keyWorker=null, mic=null, url=null, ctl=null, recordingRate=1, anchor=null, autoOffset=null, autoShift=0;
     let listening='ref', keys=null, lastKey;
     function updateKey(){
       const seg=Tonality.at(keys,s.t);
@@ -167,12 +194,34 @@
       $('live').disabled=false;
       $('statsView').disabled=false;
     }
+    function shiftText(n){ return n===0?'原调':(n>0?'升 ':'降 ')+Math.abs(n); }
     function report(){
       const take=s.take;
       if(!take || mic)return;
-      const stats=measure(s.track,take);
-      $('duetStats').textContent=stats.count?'±50 ct 内 '+Math.round(stats.match)+'% · 平均偏差 '+Math.round(stats.mean)+' ct':'暂无重合音高';
+      const tol=Number(s.prefs.tolerance)||50;
+      const ignoreOctave=!!s.prefs.ignoreOctave;
+      const shift=take.shift||0;
+      const stats=measure(s.track,take,{tolerance:tol,ignoreOctave});
+      if($('duetKey')) $('duetKey').textContent=shiftText(shift);
+      $('duetStats').textContent=stats.count?'±'+tol+' ct 内 '+Math.round(stats.match)+'% · 平均偏差 '+Math.round(stats.mean)+' ct'+(shift?' · '+shiftText(shift):'')+(ignoreOctave?' · 忽略八度':''):'暂无重合音高';
       $('duetStats').title='仅统计两轨同时有音高的片段 · '+stats.seconds.toFixed(1)+' 秒';
+    }
+    function setShift(next){
+      const take=s.take;
+      if(!take || mic)return;
+      take.shift=clamp(Math.round(next),-6,6);
+      report();render();
+    }
+    function autoKey(){
+      const take=s.take;
+      if(!take || mic || !s.track)return;
+      const res=alignWithKey(s.track,take,6);
+      if(!res)return toast('未找到可靠的移调匹配');
+      autoOffset=res.offset;
+      autoShift=res.shift;
+      take.shift=res.shift;
+      move(res.offset);
+      toast(res.shift?'已自动匹配：'+shiftText(res.shift)+' 半音并对齐时间':'当前与原唱同调，已重新对齐时间');
     }
     function move(offset){
       const take=s.take;
@@ -210,10 +259,12 @@
       if(!take)return;
       const f=mic?take.frames.at(-1):at(take,s.t-take.offset);
       const target=at(s.track,mic&&f?take.offset+f.time:s.t);
-      const delta=f?.value && target?.value?Math.round((f.value-target.value)*100):null;
+      const shift=take.shift||0;
+      const tol=Number(s.prefs.tolerance)||50;
+      const delta=f?.value && target?.value?Math.round(signedErrorCents(f.value,target.value+shift,s.prefs.ignoreOctave)):null;
       $('takePitch').textContent=note(f?.value,s.prefs);
       $('takeDelta').textContent=delta==null?'—':(delta>0?'+':'')+delta+' ct';
-      $('takeDelta').classList.toggle('off',delta!=null && Math.abs(delta)>50);
+      $('takeDelta').classList.toggle('off',delta!=null && Math.abs(delta)>tol);
       if(url)sync();
     }
 
@@ -246,17 +297,27 @@
           dialog.querySelector('progress').value=p;
         });
         if(job.signal.aborted||ref!==s.track||!dialog.open||!$('takeProgress'))return;
-        const take={name:file.name,duration:data.duration,frames:info.frames,hop:info.hop,rate:1};
+        const take={name:file.name,duration:data.duration,frames:info.frames,hop:info.hop,rate:1,shift:0};
         Music.prepare(take,{...s.prefs,energy:false,minConfidence:0,cutoff:0});
         const pitched=take.frames.some(f=>f.value);
         if(!pitched && !info.voice)throw Error('未检测到演唱音高，请检查录音或更换分析方式');
-        autoOffset=pitched?align(ref,take):null;
+        autoShift=0;
+        if(pitched && s.prefs.autoKeyShift){
+          const matched=alignWithKey(ref,take,6);
+          autoOffset=matched?.offset??null;
+          autoShift=matched?.shift??0;
+          take.shift=autoShift;
+        } else {
+          autoOffset=pitched?align(ref,take):null;
+        }
         take.offset=autoOffset??0;
         const source=info.voice?vocalPreview(info.voice,data.sampleRate):file;
         dialog.close();panel(take);review(source,info.voice?file:null);
         cueTake();
         if(!pitched)toast('分离后未识别出稳定音高，可切换到「导入原音」试听',5000);
-        else toast(autoOffset==null?'未找到可靠匹配，请手动调整偏移':'已按旋律对齐，可微调偏移');
+        else if(autoOffset==null)toast('未找到可靠匹配，请手动调整偏移');
+        else if(take.shift)toast('已自动匹配：'+shiftText(take.shift)+' 半音并对齐时间');
+        else toast('已按旋律对齐，可微调偏移');
       }catch(err){
         if(!job.signal.aborted)showDialog('无法导入录音','<p id="takeError"></p>');
         if($('takeError'))$('takeError').textContent=err.message;
@@ -359,7 +420,10 @@
     $('duetOffset').onchange=e=>move(+e.target.value||0);
     $('earlier').onclick=()=>move(s.take.offset-.05);
     $('later').onclick=()=>move(s.take.offset+.05);
-    $('realign').onclick=()=>move(autoOffset);
+    $('realign').onclick=()=>{if(s.take)s.take.shift=autoShift;move(autoOffset)};
+    if($('keyDown')) $('keyDown').onclick=()=>setShift((s.take?.shift||0)-1);
+    if($('keyUp')) $('keyUp').onclick=()=>setShift((s.take?.shift||0)+1);
+    if($('keyAuto')) $('keyAuto').onclick=autoKey;
     $('takeName').onclick=()=>seek(s.take.offset);
     for(const event of ['pause','seeking','ratechange','ended','waiting']){
       audio.addEventListener(event,()=>{
