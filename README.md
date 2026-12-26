@@ -102,9 +102,14 @@ Windows 使用 WebView2 编码 H.264 视频和 AAC 音频。macOS 使用系统 W
 
 | 模式 | 适用素材 | 处理过程 |
 | --- | --- | --- |
-| AI 人声分离 | 有明显伴奏的歌曲 | 本地 MDX-Net 模型分段提取人声后检测音高，耗时取决于 CPU |
+| AI 人声分离 | 有明显伴奏的歌曲 | 本地 MDX-Net 模型分段提取人声后检测音高，支持硬件加速 |
 | 快速分离 | 居中演唱的立体声录音 | 无模型，用声道与频谱特征减弱部分伴奏，首次安装默认可用 |
 | 原音分析 | 清唱、讲话或单音乐器 | 直接分析原始混音，不生成分轨 |
+
+在「分析设置 → AI 加速设备」中切换设备，从下一次 AI 人声分离生效。加速不可用时，程序会自动改用 CPU。分离完成后，把鼠标移到歌曲信息上可查看本次使用的推理方式和分析耗时。
+
+- **macOS（Apple Silicon）** 默认选择「自动（Core ML）」，由系统调度 CPU、GPU 和神经网络引擎。也可以选择「CPU + GPU」「CPU + 神经网络引擎」或「仅 CPU」。首次运行会编译并缓存模型，无需重新下载。选项限定了系统可用的设备，具体分配由 Core ML 决定。
+- **Windows** 默认优先使用独立显卡，也可以指定显卡或仅使用 CPU。
 
 ### 安装 AI 人声分离模型（可选）
 
@@ -212,6 +217,12 @@ cargo run --release --locked --features smoke --bin Phonalyze
 
 测试程序能找到运行库和模型时，还会验证 AI 分离。Windows 需要 `target/release/onnxruntime.dll` 和 `target/release/models/UVR-MDX-NET-Voc_FT.onnx`。macOS 可把打包生成的 `dist/Phonalyze.app/Contents/Frameworks/libonnxruntime.dylib` 复制到 `target/release/`，模型使用上文的用户目录。
 
+macOS 打包并安装模型后，运行以下命令可对比 30 秒合成音频在 CPU 和三种 Core ML 设置下的分离耗时与输出误差。每种设置分别记录首次运行和复用会话的耗时。
+
+```sh
+cargo test --release --locked --lib bench_mdx_coreml_vs_cpu -- --ignored --nocapture
+```
+
 若要用本地 MP3 验证视频流程，请将环境变量 `PHONALYZE_VIDEO_TEST` 设为文件的绝对路径。可选的 `PHONALYZE_VIDEO_CLIP` 接受起止秒数组，如 `[67.4,124.4]`。此模式从视频制作页导入歌曲，设置 100 Hz 低音过滤，生成全曲横屏版和指定的竖屏片段，在控制台打印输出路径。测试输出保存在临时目录，音频不会写入发布包。
 
 ### 生成发布包
@@ -231,8 +242,6 @@ cargo run --release --locked --features smoke --bin Phonalyze
 ```powershell
 .\packaging\release.ps1
 ```
-
-Windows 版可在「分析设置 → AI 加速设备」选择自动、指定显卡或仅 CPU。切换设备从下一次 AI 人声分离生效，当前任务不受影响。GPU 不可用时会自动回退到 CPU。
 
 脚本按需获取并校验 ONNX Runtime DirectML 1.24.4、DirectML 1.15.4 和 NSIS 3.13，在 `dist` 下生成依赖声明、当前用户安装包、便携 ZIP 和 `SHA256SUMS.txt`。两个平台的发布包均排除本地模型和测试媒体。
 

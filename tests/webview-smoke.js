@@ -418,6 +418,20 @@
     const wav=Music.wave(Float32Array.from({length:44100*6},(_,i)=>.3*Math.sin(i*2*Math.PI*440/44100)),44100);
     const lrc=new File(['[00:00.00]测试歌词一\n[00:04.00]测试歌词二'], 'tone.lrc');
     $('engine').click();document.querySelectorAll('.engine-option')[2].click();
+    if(window.phonalyzeDesktop.platform==='macos'){
+      const devicePref=async()=>{
+        const response=await fetch('/engine/mdx/devices',{headers:{'X-Phonalyze':'1'}});
+        return (await response.json()).pref;
+      };
+      $('settings').click();
+      expect(!$('mdxDeviceRow').hidden && $('mdxDevice').options.length===4,'Core ML device options');
+      $('mdxDevice').value='1';$('apply').click();
+      expect(await devicePref()===1,'Core ML neural engine preference');
+      $('settings').click();
+      expect($('mdxDevice').value==='1','Core ML preference retained');
+      $('reset').click();$('apply').click();
+      expect(await devicePref()===-2,'Core ML auto reset');
+    }
     $('settings').click();$('remember').checked=false;$('apply').click();
     // Lose the run request after uploading. The next import must still be able to start.
     const originalFetch=window.fetch;
@@ -467,6 +481,10 @@
       await wait(()=>$('jobs').hidden);
       expect($('song').textContent==='tone','import '+id+' '+$('toast').textContent);
       expect($('meta').title.includes('Rust'),'native engine');
+      if(id==='mdx' && window.phonalyzeDesktop.platform==='macos'){
+        expect($('meta').textContent.includes('Core ML'),'Core ML separation '+$('meta').title);
+        report($('meta').title);
+      }
       if(id==='dry')expect($('note').textContent==='A4','pitch '+$('note').textContent);
       expect($('stems').hidden===(id==='dry'),'stems '+id+' '+$('toast').textContent);
       expect($('lyCurrent').textContent.includes('一'),'external lyrics');

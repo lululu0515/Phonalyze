@@ -1,5 +1,5 @@
 //! Local inference for UVR MDX-Net Voc_FT. Only the explicit install action
-//! downloads a model. Analysis uses the verified local file and bundled DLL.
+//! downloads a model. Analysis uses the verified local file and bundled runtime.
 use ort::{session::Session, value::Tensor};
 use rustfft::{num_complex::Complex32, FftPlanner};
 use serde::Serialize;
@@ -25,7 +25,8 @@ pub struct GpuAdapter {
     pub discrete: bool,
 }
 
-/// `-2` = auto (prefer discrete GPU), `-1` = CPU only, `>= 0` = specific DXGI adapter index.
+/// -2 = automatic, -1 = CPU only. Windows uses nonnegative DXGI indices.
+/// On macOS, 0 allows CPU + GPU and 1 allows CPU + Neural Engine.
 static DEVICE_PREF: AtomicI32 = AtomicI32::new(-2);
 static LAST_BACKEND: OnceLock<Mutex<String>> = OnceLock::new();
 static ORT_INIT: OnceLock<Result<(), String>> = OnceLock::new();
@@ -33,13 +34,18 @@ static SESSION_CACHE: OnceLock<Mutex<Option<CachedSession>>> = OnceLock::new();
 static CACHE_GEN: AtomicU64 = AtomicU64::new(0);
 
 const SESSION_IDLE_SECS: u64 = 180;
+const ACCELERATOR: &str = if cfg!(target_os = "macos") {
+    "Core ML"
+} else {
+    "GPU"
+};
 
 struct CachedSession {
     path: PathBuf,
     len: u64,
     device_pref: i32,
     backend: String,
-    is_gpu: bool,
+    accelerated: bool,
     session: Session,
 }
 
@@ -72,6 +78,9 @@ fn schedule_idle_release(gen: u64) {
 }
 
 pub fn set_device_pref(pref: i32) {
+    #[cfg(target_os = "macos")]
+    let clean = if (-2..=1).contains(&pref) { pref } else { -2 };
+    #[cfg(not(target_os = "macos"))]
     let clean = if pref < -1 { -2 } else { pref };
     // WebView must never wait for inference. The next job validates the cache key.
     DEVICE_PREF.store(clean, Ordering::Release);
@@ -296,7 +305,41 @@ fn build_session(path: &Path, pref: i32) -> Result<(Session, String, bool), Stri
             }
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    if pref != -1 {
+        use ort::execution_providers::coreml::{
+            CoreMLComputeUnits, CoreMLExecutionProvider, CoreMLModelFormat,
+        };
+        let (units, label) = match pref {
+            0 => (CoreMLComputeUnits::CPUAndGPU, "CPU + GPU"),
+            1 => (CoreMLComputeUnits::CPUAndNeuralEngine, "CPU + 神经网络引擎"),
+            _ => (CoreMLComputeUnits::All, "自动"),
+        };
+        let mut provider = CoreMLExecutionProvider::default()
+            .with_compute_units(units)
+            .with_model_format(CoreMLModelFormat::MLProgram)
+            .with_static_input_shapes(true);
+        // ORT keys its compiled models by file path, even if the weights change.
+        if let Some(home) = std::env::var_os("HOME") {
+            let cache = PathBuf::from(home)
+                .join("Library/Caches/Phonalyze/CoreML")
+                .join(MODEL_HASH);
+            provider = provider.with_model_cache_dir(cache.display());
+        }
+        match Session::builder()
+            // The MDX loop sends a single spectrogram per inference.
+            .and_then(|b| b.with_dimension_override("batch_size", 1))
+            // Only report Core ML if it accepts the whole graph. Core ML itself
+            // can still schedule operations on any of the selected compute units.
+            .and_then(|b| b.with_config_entry("session.disable_cpu_ep_fallback", "1"))
+            .and_then(|b| b.with_execution_providers([provider.build().error_on_failure()]))
+            .and_then(|b| b.commit_from_file(path))
+        {
+            Ok(session) => return Ok((session, format!("Core ML · {label}"), true)),
+            Err(e) => fallback_reason = short_err(&e.to_string()),
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = pref;
     let threads = thread::available_parallelism()
         .map_or(2, usize::from)
@@ -311,7 +354,7 @@ fn build_session(path: &Path, pref: i32) -> Result<(Session, String, bool), Stri
     let label = if fallback_reason.is_empty() {
         "CPU".to_owned()
     } else {
-        format!("CPU（GPU 回退：{fallback_reason}）")
+        format!("CPU（{ACCELERATOR} 回退：{fallback_reason}）")
     };
     Ok((session, label, false))
 }
@@ -691,7 +734,7 @@ fn run_separation(
 
 /// Fixed guard bands avoid using the most context-starved network predictions.
 /// Within each overlapping zone, complementary linear weights sum to one.
-/// Uses DirectML GPU acceleration on Windows when available and falls back to CPU.
+/// Uses DirectML on Windows or Core ML on macOS, with a CPU retry on failure.
 pub fn separate(
     home: &Path,
     left: &[f32],
@@ -718,42 +761,42 @@ pub fn separate(
         .is_some_and(|c| c.path == path && c.len == len && c.device_pref == pref);
     if !reuse {
         let verified = checked_model(home)?;
-        let (session, backend, is_gpu) = build_session(&verified, pref)?;
+        let (session, backend, accelerated) = build_session(&verified, pref)?;
         *guard = Some(CachedSession {
             path: verified,
             len,
             device_pref: pref,
             backend,
-            is_gpu,
+            accelerated,
             session,
         });
     }
     let cached = guard.as_mut().unwrap();
     let active_backend = cached.backend.clone();
-    let active_is_gpu = cached.is_gpu;
+    let active_accelerated = cached.accelerated;
     let first = run_separation(&mut cached.session, left, right, progress);
     let result = match first {
         Ok(voice) => {
             set_last_backend(active_backend);
             Ok(voice)
         }
-        Err(err) if active_is_gpu && err != "已取消" => {
-            // DirectML execution failed at runtime; drop GPU session, rebuild on CPU, and retry.
+        Err(err) if active_accelerated && err != "已取消" => {
+            // Release the accelerated session before retrying on CPU.
             let verified = guard.take().map(|c| c.path).unwrap_or(path);
             let (session, _, _) = build_session(&verified, -1)?;
-            let label = format!("CPU（GPU 运行回退：{}）", short_err(&err));
+            let label = format!("CPU（{ACCELERATOR} 运行回退：{}）", short_err(&err));
             *guard = Some(CachedSession {
                 path: verified,
                 len,
                 device_pref: -1,
                 backend: label.clone(),
-                is_gpu: false,
+                accelerated: false,
                 session,
             });
             let cached = guard.as_mut().unwrap();
-            let voice = run_separation(&mut cached.session, left, right, progress)?;
-            set_last_backend(label);
-            Ok(voice)
+            run_separation(&mut cached.session, left, right, progress).inspect(|_| {
+                set_last_backend(label);
+            })
         }
         Err(err) => Err(err),
     };
@@ -886,6 +929,47 @@ mod tests {
         assert_eq!(unique_ids.len(), gpus.len());
         let ordered = pick_gpu_order(&gpus);
         assert!(ordered[0].vram_mb >= ordered.last().unwrap().vram_mb);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires the packaged macOS runtime and installed MDX model"]
+    fn bench_mdx_coreml_vs_cpu() {
+        let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("dist/Phonalyze.app/Contents/MacOS");
+        let signal: Vec<_> = (0..44100 * 30)
+            .map(|i| {
+                let t = i as f32 / 44100.0;
+                0.2 * (TAU * 220.0 * t + 3.0 * (TAU * 5.0 * t).sin()).sin()
+                    + 0.1 * (TAU * 440.0 * t).sin()
+            })
+            .collect();
+        let run = |pref| {
+            set_device_pref(pref);
+            let start = std::time::Instant::now();
+            let voice = separate(&home, &signal, &signal, &mut |_| true).unwrap();
+            println!("{}: {:.3}s", last_backend(), start.elapsed().as_secs_f64());
+            assert_eq!(voice.len(), signal.len());
+            voice
+        };
+        let cpu = run(-1);
+        run(-1);
+        assert_eq!(last_backend(), "CPU");
+        let energy = cpu.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>();
+        for pref in [-2, 0, 1] {
+            let voice = run(pref);
+            assert!(last_backend().starts_with("Core ML"), "{}", last_backend());
+            let error = voice
+                .iter()
+                .zip(&cpu)
+                .map(|(a, b)| f64::from(a - b).powi(2))
+                .sum::<f64>();
+            let relative = (error / energy).sqrt();
+            println!("relative RMS error {relative:.6}");
+            assert!(relative < 0.01);
+            run(pref);
+        }
+        release_session();
+        set_device_pref(-2);
     }
 
     #[cfg(windows)]

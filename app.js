@@ -126,7 +126,10 @@
       $('art').replaceChildren(img);
       summary.style.setProperty('--scape','url("'+track.cover+'")');
     }else summary.style.setProperty('--scape','url("data:image/svg+xml,'+encodeURIComponent(cover)+'")');
-    const mdxLabel=track.mdxBackend?.startsWith('DirectML')?'AI 人声 · GPU':track.mdxBackend?.startsWith('CPU')?'AI 人声 · CPU':'AI 人声';
+    let mdxLabel='AI 人声';
+    if(track.mdxBackend?.startsWith('Core ML')) mdxLabel+=' · Core ML';
+    else if(track.mdxBackend?.startsWith('DirectML')) mdxLabel+=' · GPU';
+    else if(track.mdxBackend?.startsWith('CPU')) mdxLabel+=' · CPU';
     const fields=s.live?['麦克风输入','最长 5 分钟']:[track.format,time(track.duration,false),track.voice&&!track.demo?(track.mode==='mdx'?mdxLabel:'快速人声'):track.channels>1?'立体声':'单声道'];
     const parts=[];
     if(track.elapsed!=null) parts.push('Rust 本地分析耗时 '+(track.elapsed/1000).toFixed(2)+' 秒');
@@ -698,17 +701,31 @@
   $('minConfidence').onchange=savePrefs;
   const mdxDeviceKey='phonalyze-mdx-device';
   const isWinDesktop=window.phonalyzeDesktop?.platform==='windows';
+  const isMacDesktop=window.phonalyzeDesktop?.platform==='macos';
   let mdxDevicePref=-2;
-  if(isWinDesktop){
+  function configureMdx(pref){
+    mdxDevicePref=pref;
+    fetch('/engine/mdx/config',{method:'POST',headers:{'X-Phonalyze':'1','Content-Type':'application/json'},body:JSON.stringify({pref})}).catch(()=>toast('无法设置 AI 加速设备'));
+  }
+  if(isWinDesktop || isMacDesktop){
     try{
       const saved=parseInt(localStorage.getItem(mdxDeviceKey),10);
-      if(Number.isFinite(saved)&&saved>=-2) mdxDevicePref=saved;
+      if(Number.isFinite(saved)&&saved>=-2&&(!isMacDesktop||saved<=1)) mdxDevicePref=saved;
     }catch{}
-    fetch('/engine/mdx/config',{method:'POST',headers:{'X-Phonalyze':'1','Content-Type':'application/json'},body:JSON.stringify({pref:mdxDevicePref})}).catch(()=>{});
+    configureMdx(mdxDevicePref);
   }
   $('settings').onclick=()=>{
     showDialog('分析设置',$('preferences').innerHTML);
     let pendingDevice=mdxDevicePref;
+    if(isMacDesktop){
+      $('mdxDeviceRow').hidden=false;
+      $('mdxDevice').replaceChildren(
+        new Option('自动（Core ML）','-2'),
+        new Option('CPU + GPU','0'),
+        new Option('CPU + 神经网络引擎','1'),
+        new Option('仅 CPU（兼容模式）','-1')
+      );
+    }
     function fill(p) {
       $('tuning').value=p.tuning+' Hz';
       $('notation').value=p.notation;
@@ -751,12 +768,11 @@
                fontSize:$('fontSize')?$('fontSize').value:'normal'};
       savePrefs();
       applyDisplayPrefs();
-      if(isWinDesktop && $('mdxDevice')){
+      if((isWinDesktop || isMacDesktop) && $('mdxDevice')){
         const next=parseInt($('mdxDevice').value,10);
         if(Number.isFinite(next)){
-          mdxDevicePref=next;
+          configureMdx(next);
           try{localStorage.setItem(mdxDeviceKey,String(next))}catch{}
-          fetch('/engine/mdx/config',{method:'POST',headers:{'X-Phonalyze':'1','Content-Type':'application/json'},body:JSON.stringify({pref:next})}).catch(()=>{});
         }
       }
       prepareSong(s.track);

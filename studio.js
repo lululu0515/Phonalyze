@@ -76,9 +76,9 @@
       tx.onabort=()=>{detach();fail(signal?.reason||tx.error)};
       try{
         if(item){
-          const {name,duration,original,mode,sampleRate,chroma,frames,hop,voice,elapsed}=item;
+          const {name,duration,original,mode,sampleRate,chroma,frames,hop,voice,elapsed,mdxBackend}=item;
           tx.objectStore('catalog').put({key,name,duration,mode,thumb:item.thumb,stamp:Date.now(),size:original.size+(voice?.byteLength||0)});
-          const last=tx.objectStore('recordings').put({original,mode,sampleRate,chroma,frames,hop,voice,elapsed,pitchRevision},key);
+          const last=tx.objectStore('recordings').put({original,mode,sampleRate,chroma,frames,hop,voice,elapsed,mdxBackend,pitchRevision},key);
           // IndexedDB starts committing as soon as this last success handler returns.
           last.onsuccess=()=>{if(!signal?.aborted){detach();onCommit?.()}};
         }else{
@@ -373,7 +373,7 @@
       read('recordings',item.key).then(async data=>{
         if(!data)throw new Error();
         if((native || data.mode==='web') && data.pitchRevision!==pitchRevision && s.prefs.remember && !busy && captured===rev && !s.live){
-          queue.push({file:data.original,mode:data.mode,voice:data.voice,remember:true,controller:new AbortController(),select:true,resume:item.key});
+          queue.push({file:data.original,mode:data.mode,voice:data.voice,mdxBackend:data.mdxBackend,remember:true,controller:new AbortController(),select:true,resume:item.key});
           refreshQueue();processQueue();
           return;
         }
@@ -457,6 +457,7 @@
           const info=await run(cached?{...decoded,voice:q.voice}:decoded,cached?'stem':q.mode,signal,p=>report(!cached&&split&&p<.8?modes[q.mode]:'音高分析',p));
           signal.throwIfAborted();
           const song={...decoded,...info,key,mode:q.mode,saved:false};
+          if(cached) song.mdxBackend=q.mdxBackend;
           // Write immutable analysis data before rendering adds transient fields.
           if(key && s.prefs.remember){
             report('保存曲库',1);
