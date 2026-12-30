@@ -18,7 +18,7 @@ function panel(name,html){
 }
 function closeSheet(){$('sheet').close()}
 function back(){if($('sheet').open)closeSheet();else if(mic)stopMic();else if(page)go(0);else Phone.hide()}
-function background(){cancelMeterVideo();stopMeterPlay(true);if(live.length)stopMic();addons.forEach(x=>x.background?.())}
+function background(){stopMeterPlay(true);if(live.length)stopMic();addons.forEach(x=>x.background?.())}
 function go(n){
  stopMeterPlay();
  if(mic)stopMic();
@@ -522,7 +522,8 @@ function tickLive(){
  liveRaf=requestAnimationFrame(tickLive);
  draw(true);
 }
-let meterChunks=[],meterSamples=0,lastMeter=null,meterSrc=null,meterPlayAt=0,meterPlayRaf=0,meterPos=0,meterRec=null,meterRecCancel=false;
+const liveHistoryLimit=15000;
+let meterChunks=[],meterSamples=0,lastMeter=null,meterSrc=null,meterPlayAt=0,meterPlayRaf=0,meterPos=0,meterExport=null;
 function meterRangeText(frames){
  const ys=frames.filter(f=>f.y>0).map(f=>Math.round(f.y));
  if(!ys.length)return '未检测到稳定音高';
@@ -647,7 +648,7 @@ function stopMeterPlay(resetPos=true){
  if(lastMeter&&$('mrChart'))drawMeterReplay(meterPos);
 }
 function startMeterPlayAt(startAt=0){
- if(!lastMeter||!lastMeter.samples)return;
+ if(meterExport||!lastMeter||!lastMeter.samples)return;
  stopMeterPlay(false);
  send('pause');
  ctx??=new AudioContext();ctx.resume();
@@ -673,117 +674,65 @@ function toggleMeterPlay(){
  if(meterSrc)return stopMeterPlay(false);
  startMeterPlayAt(meterPos>=lastMeter.duration-.05?0:meterPos);
 }
-function cancelMeterVideo(){
- meterRecCancel=true;
- if(meterRec){try{meterRec.stop()}catch{}meterRec=null;}
-}
-async function saveBlobNative(blob,name){
- const mime=blob.type||'application/octet-stream';
- if(typeof Phone.saveBegin!=='function'){toast('当前版本不支持本地另存');return false;}
- if(!Phone.saveBegin(name,mime))return false;
- const bytes=new Uint8Array(await blob.arrayBuffer());
- const step=122880; // ~120KB chunks keep WebView IPC tiny & rock-solid
- for(let i=0;i<bytes.length;i+=step){
-  const slice=bytes.subarray(i,Math.min(i+step,bytes.length));
-  let bin='';
-  for(let j=0;j<slice.length;j+=8192)bin+=String.fromCharCode(...slice.subarray(j,j+8192));
-  if(!Phone.saveAppend(btoa(bin)))return false;
- }
- Phone.saveFinish();
- return true;
-}
 function meterStamp(){
  const d=new Date(),p=n=>String(n).padStart(2,'0');
  return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
-async function exportMeterWav(){
- if(!lastMeter)return;
- const btn=$('mrSaveWav');if(btn)btn.disabled=true;
+function meterSaveUI(){
+ const task=meterExport, vid=$('mrSaveVid');
+ if(!vid)return;
+ for(const id of ['mrSaveWav','mrAgain','meterPlayBtn'])$(id).disabled=!!task;
+ vid.disabled=!!task&&(!task.video||task.cancelled||task.percent===100);
+ vid.innerHTML=task?.video?(task.cancelled?'正在取消…':task.percent===100?'正在保存…':`取消 · ${task.percent}%`):iconFor('play')+'存为视频 (MP4)';
+ ui('mrStatus',!task?'仅在本机生成，完成后选择保存位置。':task.cancelled?'正在停止导出':task.percent===100?'请选择保存位置':task.video?'正在合成音高画面和录音，关闭回放会取消。':'正在准备录音…');
+}
+function meterSaveProgress(percent){
+ if(!meterExport)return;
+ meterExport.percent=percent;meterSaveUI();
+}
+function meterSaveDone(message){
+ meterExport=null;meterSaveUI();
+ if(message)toast(message);
+}
+function cancelMeterVideo(){
+ const task=meterExport;
+ if(!task?.video||task.cancelled||task.percent===100)return;
+ task.cancelled=true;meterSaveUI();
+ if(task.sent)Phone.saveCancel();
+}
+async function exportMeter(video){
+ if(meterExport){if(video)cancelMeterVideo();return;}
+ const take=lastMeter;
+ if(!take?.samples)return toast('还没有测音记录');
+ stopMeterPlay(false);
+ const task=meterExport={video,percent:0,sent:false,cancelled:false};
+ meterSaveUI();
+ let started=false;
  try{
-  const wav=Music.wave(meterFloatSamples(),16000);
-  await saveBlobNative(wav,`Phonalyze-测音-${meterStamp()}.wav`);
- }catch(e){toast('导出音频失败 · '+e.message)}
- finally{if(btn)btn.disabled=false;}
-}
-function pickVideoMime(){
- if(typeof MediaRecorder==='undefined')return '';
- for(const m of ['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'])
-  if(MediaRecorder.isTypeSupported(m))return m;
- return '';
-}
-async function exportMeterVideo(){
- if(!lastMeter)return;
- if(meterRec){cancelMeterVideo();return;}
- const mime=pickVideoMime();
- if(!mime)return toast('当前设备不支持导出视频');
- stopMeterPlay(true);
- const btn=$('mrSaveVid');
- const vw=720,vh=1080,cv=document.createElement('canvas');cv.width=vw;cv.height=vh;
- const g=cv.getContext('2d');
- if(!cv.captureStream)return toast('当前 WebView 不支持画布录制');
- const dur=lastMeter.duration,segs=lastMeter.segs,bounds=lastMeter.bounds;
- const renderFrame=pos=>{
-  const bg=g.createLinearGradient(0,0,vw,vh);bg.addColorStop(0,'#e8effa');bg.addColorStop(.5,'#f7f3f9');bg.addColorStop(1,'#e1f0f7');
-  g.fillStyle=bg;g.fillRect(0,0,vw,vh);
-  g.fillStyle='rgba(146,184,255,0.28)';g.beginPath();g.arc(620,120,260,0,7);g.fill();
-  g.fillStyle='rgba(255,190,178,0.28)';g.beginPath();g.arc(80,960,280,0,7);g.fill();
-  // Header
-  g.fillStyle='#ff2d55';g.font='700 32px system-ui,sans-serif';g.textAlign='left';g.textBaseline='middle';
-  g.fillText('Phonalyze',48,76);
-  g.fillStyle='#5c6370';g.font='500 22px system-ui,sans-serif';g.fillText('测音回放 · '+meterRangeText(lastMeter.frames),48,118);
-  // Card
-  g.save();g.beginPath();if(g.roundRect)g.roundRect(36,164,vw-72,772,40);else g.rect(36,164,vw-72,772);
-  g.fillStyle='rgba(255,255,255,0.92)';g.fill();g.strokeStyle='rgba(17,19,24,0.08)';g.lineWidth=2;g.stroke();g.restore();
-  // Live note readout
-  const cur=meterFrameAt(pos),y=cur?.y||0,n=y?Math.round(y):0;
-  g.fillStyle='#ff2d55';g.font='700 84px system-ui,sans-serif';g.textAlign='left';g.fillText(note(n),68,242);
-  g.fillStyle='#111318';g.font='600 32px system-ui,sans-serif';g.fillText(y?(440*2**((y-69)/12)).toFixed(1)+' Hz':'— Hz',238,226);
-  g.fillStyle='#5c6370';g.font='500 26px system-ui,sans-serif';g.fillText(y?((y>=n?'+':'')+Math.round((y-n)*100)+' ct'):'— ct',238,266);
-  // Pitch canvas inside card
-  g.save();g.translate(48,320);
-  paintMeterPitch(g,vw-96,530,lastMeter.frames,dur,pos,segs,bounds,{edge:76,topPad:38,botPad:24,fontSize:20,lineWidth:5,playheadW:3,dotR:10});
-  g.restore();
-  // Progress bar
-  g.fillStyle='rgba(17,19,24,0.10)';g.beginPath();if(g.roundRect)g.roundRect(68,880,vw-136,10,5);else g.rect(68,880,vw-136,10);g.fill();
-  g.fillStyle='#ff2d55';const pw=Math.max(10,(vw-136)*clamp(pos/Math.max(.01,dur),0,1));
-  g.beginPath();if(g.roundRect)g.roundRect(68,880,pw,10,5);else g.rect(68,880,pw,10);g.fill();
-  g.fillStyle='#5c6370';g.font='500 22px system-ui,sans-serif';g.textAlign='center';
-  g.fillText(`${pos.toFixed(1)} / ${dur.toFixed(1)} s`,vw/2,998);
- };
- renderFrame(0);
- const vStream=cv.captureStream(30);
- ctx??=new AudioContext();ctx.resume();
- const dest=ctx.createMediaStreamDestination();
- const bufAudio=ctx.createBuffer(1,lastMeter.samples,16000);
- bufAudio.copyToChannel(meterFloatSamples(),0);
- const src=ctx.createBufferSource();src.buffer=bufAudio;src.connect(dest);
- const mixed=new MediaStream([...vStream.getVideoTracks(),...dest.stream.getAudioTracks()]);
- let rec;
- try{rec=new MediaRecorder(mixed,{mimeType:mime,videoBitsPerSecond:2800000});}
- catch{rec=new MediaRecorder(vStream,{mimeType:mime.split(',')[0]||mime});}
- const chunks=[];meterRec=rec;meterRecCancel=false;
- rec.ondataavailable=e=>{if(e.data?.size)chunks.push(e.data)};
- rec.onstop=async()=>{
-  meterRec=null;
-  try{src.stop()}catch{}
-  vStream.getTracks().forEach(t=>t.stop());
-  if(btn)btn.textContent=pickVideoMime().includes('mp4')?'存为视频 (MP4)':'存为视频 (WebM)';
-  if(meterRecCancel||!chunks.length)return;
-  const ext=mime.includes('mp4')?'mp4':'webm';
-  const blob=new Blob(chunks,{type:mime.split(';')[0]});
-  await saveBlobNative(blob,`Phonalyze-测音-${meterStamp()}.${ext}`);
- };
- const started=performance.now();
- const drawLoop=()=>{
-  if(meterRec!==rec)return;
-  const elapsed=(performance.now()-started)/1000;
-  renderFrame(Math.min(dur,elapsed));
-  if(btn)btn.textContent=`取消录制 ${Math.min(dur,elapsed).toFixed(1)}s`;
-  if(elapsed<dur+.08)requestAnimationFrame(drawLoop);
-  else try{rec.stop()}catch{}
- };
- rec.start(200);src.start();
- requestAnimationFrame(drawLoop);
+  // Transfer the original mono PCM once. Video rendering never plays or re-records it.
+  const blob=video?new Blob(take.chunks):Music.wave(meterFloatSamples(),16000);
+  const name=`Phonalyze-测音-${meterStamp()}.${video?'mp4':'wav'}`;
+  started=Phone.saveBegin(name,video?'video/mp4':'audio/wav');
+  if(!started)throw Error('无法准备导出文件');
+  const step=122880;
+  for(let i=0;i<blob.size;i+=step){
+   const slice=new Uint8Array(await blob.slice(i,i+step).arrayBuffer());
+   if(task.cancelled)throw Error('已取消');
+   let bin='';
+   for(let j=0;j<slice.length;j+=8192)bin+=String.fromCharCode(...slice.subarray(j,j+8192));
+   if(!Phone.saveAppend(btoa(bin)))throw Error('请检查可用空间');
+  }
+  const trace=video?JSON.stringify({
+   bounds:take.bounds,range:meterRangeText(take.frames),
+   frames:take.frames.map(f=>[f.time,f.y||0]),
+   segments:take.segs.map(s=>[(s.start+s.end)/2,s.y,note(s.n)])
+  }):'';
+  Phone.saveFinish(trace);
+  task.sent=true;
+ }catch(e){
+  if(started)Phone.saveCancel();
+  meterSaveDone(task.cancelled?'已取消导出':'导出失败 · '+e.message);
+ }
 }
 function meterReplayPanel(){
  if(!lastMeter)return toast('还没有测音记录');
@@ -791,7 +740,6 @@ function meterReplayPanel(){
  if(!lastMeter.bounds)lastMeter.bounds=meterBounds(lastMeter.frames);
  meterPos=0;
  const dur=lastMeter.duration.toFixed(1);
- const vLabel=pickVideoMime().includes('mp4')?'存为视频 (MP4)':'存为视频 (WebM)';
  panel('测音回放',
   `<article class="mr-card">
    <div class="row mr-head">
@@ -805,16 +753,18 @@ function meterReplayPanel(){
   </article>
   <div class="row actions mr-btns">
    <button id="meterPlayBtn" class="primary grow" onclick="toggleMeterPlay()">播放刚刚这段</button>
-   <button class="grow" onclick="startMic('meter')">再测一次</button>
+   <button id="mrAgain" class="grow" onclick="startMic('meter')">再测一次</button>
   </div>
   <div class="row actions mr-saves">
-   <button id="mrSaveWav" class="grow" onclick="exportMeterWav()">${iconFor('down')}存为音频 (WAV)</button>
-   <button id="mrSaveVid" class="grow" onclick="exportMeterVideo()">${iconFor('play')}${vLabel}</button>
+   <button id="mrSaveWav" class="grow" onclick="exportMeter(false)">${iconFor('down')}存为音频 (WAV)</button>
+   <button id="mrSaveVid" class="grow" onclick="exportMeter(true)">${iconFor('play')}存为视频 (MP4)</button>
   </div>
-  <p class="privacy">音频仅暂存在内存，点击另存后才写入你选择的位置。</p>`);
+  <p class="privacy" id="mrStatus" role="status"></p>`);
+ meterSaveUI();
  const cv=$('mrChart');
  if(cv){
   const seekAt=e=>{
+   if(meterExport)return;
    const r=cv.getBoundingClientRect(),edge=38;
    const frac=clamp((e.clientX-r.left-edge)/Math.max(1,r.width-edge-10),0,1);
    const target=frac*lastMeter.duration;
@@ -849,7 +799,7 @@ function sample(raw){
  const bytes=atob(raw),len=bytes.length/2;
  buf.copyWithin(0,len);
  let sumSq=0;
- const pcm=mic==='meter'&&meterChunks.length<1800?new Int16Array(len):null;
+ const pcm=mic==='meter'?new Int16Array(len):null;
  for(let i=0;i<len;i++){
   const v=(bytes.charCodeAt(2*i)|bytes.charCodeAt(2*i+1)<<8)<<16>>16;
   const s=v/32768;
@@ -857,7 +807,11 @@ function sample(raw){
   if(pcm)pcm[i]=v;
   sumSq+=s*s;
  }
- if(pcm){meterChunks.push(pcm);meterSamples+=len;}
+ if(pcm){
+  meterChunks.push(pcm);meterSamples+=len;
+  // Retain the same window as the live pitch history, including after long sessions.
+  if(meterChunks.length>liveHistoryLimit)meterSamples-=meterChunks.shift().length;
+ }
  const rms=Math.sqrt(sumSq/Math.max(1,len));
  micDb=20*Math.log10(Math.max(rms,1e-5));
  const gateRms=10**(gateDbFor(micSens)/20);
@@ -879,7 +833,7 @@ function sample(raw){
  }
  f.time=(live.at(-1)?.time??(mic==='take'?t:0))+len/16000;
  lastMicAt=performance.now();lastMicTime=f.time;
- live.push(f);if(live.length>15000)live.shift();
+ live.push(f);if(live.length>liveHistoryLimit)live.shift();
  addons.forEach(x=>x.sample?.(f));
  if(!raf&&!liveRaf)draw();
 }
@@ -890,7 +844,8 @@ function micEnd(){
  toggleMicBar(false);
  const saved=type==='meter'&&meterSamples>=6400;
  if(saved){
-  lastMeter={chunks:meterChunks,samples:meterSamples,duration:meterSamples/16000,frames:live.slice()};
+  const duration=meterSamples/16000,origin=live.at(-1).time-duration;
+  lastMeter={chunks:meterChunks,samples:meterSamples,duration,frames:live.map(f=>({time:f.time-origin,y:f.y}))};
  }
  meterChunks=[];meterSamples=0;
  updatePlay();ui('measure','实时测音');addons.forEach(x=>x.end?.(type));draw();

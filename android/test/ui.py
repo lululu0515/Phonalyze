@@ -13,7 +13,7 @@ with sync_playwright() as pw:
         if file.is_file():route.fulfill(path=file)
         else:route.fulfill(status=404,body='')
     page.route('https://phonalyze.invalid/**',serve)
-    page.add_init_script("""window.commands=[];window.Phone={send:s=>commands.push(JSON.parse(s)), model:()=>false, list:()=>'[]'}""")
+    page.add_init_script("""window.commands=[];window.Phone={send:s=>commands.push(JSON.parse(s)), model:()=>false, list:()=>'[]', repository:()=>'https://github.com/lululu0515/Phonalyze'}""")
     page.goto('https://phonalyze.invalid/index.html')
     js=page.evaluate
     js('boot()')
@@ -133,6 +133,47 @@ with sync_playwright() as pw:
     print('Animated frames over 2.3s:',len(samples))
     assert len(samples)>45 and all(b>=a for a,b in zip(samples,samples[1:])),samples[:10]
     assert abs(js('t')-7.3)<.001
+    # Validate the real controls with a fake native encoder; no browser recorder.
+    js("go(3);aboutApp()")
+    assert page.locator('.repo-address').inner_text() == 'https://github.com/lululu0515/Phonalyze'
+    page.locator('.repo-card button').first.click()
+    page.locator('.repo-card button').last.click()
+    assert js("commands.filter(c=>c.cmd==='repository').map(c=>!!c.copy).join()==='false,true'")
+    js("closeSheet();go(0)")
+    page.wait_for_timeout(100)
+    js("""()=>{
+        window.MediaRecorder=undefined;
+        Object.assign(Phone,{
+            saveBegin:(name,mime)=>{window.saved={name,mime,bytes:0};return true},
+            saveAppend:data=>{saved.bytes+=atob(data).length;return true},
+            saveFinish:data=>{saved.trace=data?JSON.parse(data):null},
+            saveCancel:()=>{saved.cancelled=true}
+        });
+        startMic('meter');micReady();
+        detector=()=>({hz:220,confidence:.99});
+        const chunk=btoa(String.fromCharCode(...new Uint8Array(new Int16Array(640).fill(12000).buffer)));
+        for(let i=0;i<1802;i++)sample(chunk);
+        micEnd();
+    }""")
+    assert js("lastMeter.samples===1802*640&&lastMeter.frames.length===1802")
+    page.locator('#mrSaveVid').click()
+    page.wait_for_function("()=>meterExport?.sent")
+    assert js("saved.mime==='video/mp4'&&saved.name.endsWith('.mp4')&&saved.bytes===1802*1280")
+    assert js("saved.trace.frames.length===1802&&saved.trace.range==='A3'&&Math.abs(saved.trace.frames.at(-1)[0]-72.08)<.001")
+    js("meterSaveProgress(45);background()")
+    assert '45%' in page.locator('#mrSaveVid').inner_text()
+    assert page.locator('#mrSaveWav').is_disabled() and not js('saved.cancelled')
+    page.locator('#mrSaveVid').click()
+    assert js('saved.cancelled')
+    js("meterSaveDone('已取消导出')")
+    assert page.locator('#mrSaveWav').is_enabled()
+    js("exportMeter(true)")
+    js("meterSaveProgress(100);background()")
+    assert page.locator('#mrSaveVid').is_disabled() and not js('saved.cancelled')
+    js("meterSaveDone('已取消保存');exportMeter(false)")
+    assert js("saved.mime==='audio/wav'&&saved.bytes===1802*1280+44&&!saved.trace")
+    js("meterSaveDone('已保存 WAV 音频');Phone.saveAppend=()=>false;exportMeter(true)")
+    assert js("saved.cancelled&&!meterExport&&lastMeter.samples===1802*640")
     assert not errors,errors
     browser.close()
-print('Mobile UI, practice scoring and 6 layouts passed')
+print('Mobile UI, practice scoring, 6 layouts, meter export and repository actions passed')

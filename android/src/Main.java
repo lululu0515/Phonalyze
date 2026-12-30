@@ -41,11 +41,11 @@ public class Main extends Activity {
         }
         public void onAccuracyChanged(Sensor s,int a){}
     };
-    File exporting,saveTemp;
-    OutputStream saveOut;
-    String saveName="",saveMime="";
+    File exporting;
+    volatile MeterSave meterSave;
     String task="",parent="";
     int mode;
+    static final String REPOSITORY="https://github.com/lululu0515/Phonalyze";
     static final String HOST="https://phonalyze.invalid/";
     final ServiceConnection link=new ServiceConnection(){
         public void onServiceConnected(ComponentName name,IBinder binder){
@@ -122,6 +122,7 @@ public class Main extends Activity {
     @Override public void onBackPressed(){js("back()");}
     @Override public void onResume(){
         super.onResume();visible=true;
+        MeterSave pending=meterSave;if(pending!=null)pending.offer();
         if(sensors!=null&&tiltSensor!=null)sensors.registerListener(tiltListener,tiltSensor,SensorManager.SENSOR_DELAY_UI);
     }
     @Override public void onPause(){
@@ -130,10 +131,12 @@ public class Main extends Activity {
         if(ready)js("background()");super.onPause();
     }
     @Override public void onDestroy(){
+        MeterSave pending=meterSave;if(pending!=null)pending.cancel();
         recording=false;if(download!=null)download.cancel();Engine.stopped=true;Engine.cancel(true);jobs.shutdown();
         unbindService(link);web.removeJavascriptInterface("Phone");web.destroy();web=null;super.onDestroy();
     }
     private class Bridge {
+        @JavascriptInterface public String repository(){return REPOSITORY;}
         @JavascriptInterface public String list(){
             JSONArray array=new JSONArray();
             File[] files=getFilesDir().listFiles();
@@ -166,32 +169,35 @@ public class Main extends Activity {
             runOnUiThread(()->{try{command(new JSONObject(raw));}catch(Exception e){msg("操作失败 · "+e.getMessage());}});
         }
         @JavascriptInterface public boolean saveBegin(String name,String mime){
-            try{
-                if(saveOut!=null)try{saveOut.close();}catch(Exception ignored){}
-                saveTemp=new File(getCacheDir(),"export.tmp");
-                saveOut=new BufferedOutputStream(new FileOutputStream(saveTemp));
-                saveName=name;saveMime=mime;
-                return true;
-            }catch(Exception e){msg("保存失败 · "+e.getMessage());return false;}
+            if(meterSave!=null||jobs.isShutdown())return false;
+            try{meterSave=new MeterSave(Main.this,name,mime);return true;}
+            catch(IOException e){return false;}
         }
         @JavascriptInterface public boolean saveAppend(String b64){
-            try{
-                if(saveOut==null)return false;
-                saveOut.write(Base64.decode(b64,Base64.DEFAULT));
-                return true;
-            }catch(Exception e){msg("写入失败 · "+e.getMessage());return false;}
+            MeterSave pending=meterSave;
+            return pending!=null&&pending.append(b64);
         }
-        @JavascriptInterface public void saveFinish(){
-            try{if(saveOut!=null){saveOut.flush();saveOut.close();saveOut=null;}}catch(Exception ignored){}
-            final File src=saveTemp;
-            final String name=saveName,mime=saveMime;
-            if(src==null||!src.exists())return;
-            runOnUiThread(()->startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                .setType(mime).addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,name),6));
+        @JavascriptInterface public void saveFinish(String trace){
+            MeterSave pending=meterSave;
+            if(pending!=null)pending.finish(trace);
+        }
+        @JavascriptInterface public void saveCancel(){
+            MeterSave pending=meterSave;
+            if(pending!=null)pending.cancel();
         }
         @JavascriptInterface public void hide(){runOnUiThread(()->moveTaskToBack(true));}
     }
     void command(JSONObject o)throws Exception{
+        if("repository".equals(o.optString("cmd"))){
+            if(o.optBoolean("copy")){
+                getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Phonalyze",REPOSITORY));
+                if(Build.VERSION.SDK_INT<33)msg("已复制仓库地址");
+            }else{
+                try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(REPOSITORY)));}
+                catch(ActivityNotFoundException e){msg("没有可用的浏览器，请复制链接打开");}
+            }
+            return;
+        }
         if(player==null)return;
         switch(o.getString("cmd")){
         case "model":installModel(null,o.getInt("source"));break;
@@ -266,6 +272,11 @@ public class Main extends Activity {
     }
     @Override public void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==6){
+            MeterSave pending=meterSave;
+            if(pending!=null)pending.save(result==RESULT_OK&&data!=null?data.getData():null);
+            return;
+        }
         if(result!=RESULT_OK||data==null||data.getData()==null)return;
         if(request==5){
             File src=exporting;
@@ -273,15 +284,6 @@ public class Main extends Activity {
                 try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){
                     Files.copy(src.toPath(),out);msg("已导出 WAV");
                 }catch(Exception e){msg("保存失败 · "+e.getMessage());}
-            });
-        }else if(request==6){
-            File src=saveTemp;
-            String label=saveMime.startsWith("video/")?"已保存视频":"已保存音频";
-            jobs.execute(()->{
-                try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){
-                    Files.copy(src.toPath(),out);msg(label);
-                }catch(Exception e){msg("保存失败 · "+e.getMessage());}
-                finally{if(src!=null)src.delete();}
             });
         }else if(request==1)load(data.getData());
     }

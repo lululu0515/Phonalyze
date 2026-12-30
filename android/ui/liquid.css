@@ -552,6 +552,7 @@ main {
   border: 0.5px solid rgba(17, 19, 24, 0.08) !important;
   border-radius: 999px;
 }
+.mr-btns button:disabled, .mr-saves button:disabled { opacity: .52; }
 .mr-saves svg {
   width: 15px;
   height: 15px;
@@ -1176,6 +1177,8 @@ nav button svg {
 }
 #profile h3 { color: var(--ink); font-weight: 700; }
 .privacy { color: var(--soft); }
+.repo-card p { margin: 8px 0; line-height: 1.55; }
+.repo-address { overflow-wrap: anywhere; user-select: text; font-size: 13px; color: var(--soft); }
 
 /* ==================== 8. FROSTED PORCELAIN BOTTOM SHEET & TOASTS ==================== */
 dialog#sheet {

@@ -115,11 +115,18 @@ function profilePage(){
  </div>
  <h3>应用与数据</h3>
  <div class="group">${choice('ai','AI 人声分离','在线下载或从本地导入','modelPanel()',modelJob?'安装中':Phone.model()?'已安装':'未安装')}
- ${choice('info','关于 Phonalyze','数据存储与使用说明','aboutApp()','v'+$('edition').textContent)}</div>
+ ${choice('info','关于 Phonalyze','GitHub 仓库、数据与使用说明','aboutApp()','v'+$('edition').textContent)}</div>
  <p class="privacy">音频与练习记录保存在本机，仅在线下载模型时联网。</p>`;
 }
 function aboutApp(){
  panel('关于 Phonalyze',`<article><strong>Phonalyze</strong><p>Android · v${esc($('edition').textContent)}</p></article>
+ <h3>开源项目 · GitHub</h3>
+ <article class="repo-card">
+  <strong>lululu0515 / Phonalyze</strong>
+  <p>安卓版源码在 <b>app</b> 分支，桌面版在 <b>main</b> 分支。欢迎查看源码、反馈问题或参与开发。</p>
+  <p class="repo-address">${esc(Phone.repository())}</p>
+  <div class="row actions"><button class="primary grow" onclick="send('repository')">打开仓库 ↗</button><button class="grow" onclick="send('repository',{copy:true})">复制链接</button></div>
+ </article>
  <h3>数据保存在本机</h3><p>卸载或清除数据会移除曲库、模型与录音。重要录音请先从「跟唱」导出 WAV。</p>
  <h3>识别结果</h3><p>音高、音域和调性为估计值。分离后可能保留和声或乐器，请结合试听判断。</p>
  <h3>使用技巧</h3><p>左右拖动音高图定位，双指缩放时间轴。点击左侧钢琴键试听，点击歌词定位到乐句。</p>`);
