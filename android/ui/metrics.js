@@ -55,7 +55,7 @@ function vocalDrill(frames,targets,seconds,glide=false){
  if(!voiced)return null;
  const mean=sum/voiced;
  const spread=Math.sqrt(errors.reduce((s,x)=>s+(x-mean)**2,0)/voiced);
- const coverage=Math.min(100,Math.round(4000*voiced/seconds));
+ const coverage=Math.min(100,Math.round(4*voiced/Math.max(.04,seconds-.12)));
  const score=Math.round(hit/voiced*100);
  return {coverage,score,bias:Math.round(mean),deviation:Math.round(spread),perNote};
 }
