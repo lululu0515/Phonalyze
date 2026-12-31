@@ -152,9 +152,14 @@ final class Engine {
     static JSONObject save(File dir,String name,String parent,long start,int mode)throws Exception{
         JSONObject meta=new JSONObject().put("id",dir.getName()).put("name",name).put("parent",parent)
             .put("at",System.currentTimeMillis()).put("start",start).put("mode",mode);
-        File tmp=new File(dir,"meta.tmp");
-        Files.write(tmp.toPath(),meta.toString().getBytes("UTF-8"));
-        Files.move(tmp.toPath(),new File(dir,"meta.json").toPath(),StandardCopyOption.ATOMIC_MOVE);
+        writeMeta(dir,meta);
         return meta;
+    }
+    static void writeMeta(File dir,JSONObject meta)throws IOException{
+        File tmp=File.createTempFile("meta-",".tmp",dir);
+        try{
+            Files.write(tmp.toPath(),meta.toString().getBytes("UTF-8"));
+            Files.move(tmp.toPath(),new File(dir,"meta.json").toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+        }finally{tmp.delete();}
     }
 }

@@ -83,12 +83,82 @@ function filterLibrary(tab=libraryTab){
  }).join('')||`<div class="empty">${iconFor(query?'search':tab===1?'heart':'mic')}<h3>${query?'没有找到相关歌曲':tab===1?'还没有收藏':'还没有跟唱录音'}</h3><p>${query?'换个关键词试试':tab===1?'点歌曲右侧的爱心，就能在这里找到它。':'在练习室录制或导入演唱后，歌曲会出现在这里。'}</p>
  <button onclick="${!query&&tab===2?'go(2)':`$('query').value='';filterLibrary(0)`}">${!query&&tab===2?'去练习':'查看全部'}</button></div>`;
 }
+const isRecording=x=>x.kind==='meter'||!!x.parent;
 function recordings(id){
- const rows=entries(),tracks=new Map([demo,...rows].map(x=>[x.id,x]));
- const data=rows.filter(x=>x.parent&&(!id||x.parent===id));
- panel('我的录音',data.length?data.map(x=>choice('mic',tracks.get(x.parent)?.name||x.name,
-  new Date(x.at).toLocaleString()+' · '+x.name,`revisit('${x.id}')`)).join(''):
+ releaseMeter();
+ const rows=allEntries(),tracks=new Map([demo,...rows].map(x=>[x.id,x]));
+ const data=rows.filter(x=>isRecording(x)&&(!id||x.parent===id));
+ panel('我的录音',data.length?data.map(x=>{
+  const date=new Date(x.at).toLocaleString();
+  if(x.kind==='meter'){
+   const length=(x.samples/16000).toFixed(1)+' 秒';
+   return choice('signal',x.name+' · '+length,date,`reopenMeter('${x.id}')`,x.range==='未检测到稳定音高'?'':x.range);
+  }
+  return choice('mic',tracks.get(x.parent)?.name||x.name,date+' · '+x.name,`revisit('${x.id}')`);
+ }).join(''):
+  choice('signal','实时测音','在回放时保存音频和音高轨迹',"startMic('meter')")+
   choice('mic','开始跟唱','录制或导入演唱，保存后可反复回听','closeSheet();go(2);duets()'));
+}
+async function reopenMeter(id){
+ if(meterExport)return toast('请等待保存完成');
+ const row=allEntries().find(x=>x.kind==='meter'&&x.id===id);
+ if(!row){recordings();return toast('对应测音已移除')}
+ panel('测音回放','<p id="loadingMeter" role="status">正在读取录音和音高轨迹…</p>');
+ // Do not replace a new sheet after a slow read or lose the last unsaved take.
+ const marker=$('loadingMeter'),current=()=>$('sheet').open&&$('loadingMeter')===marker;
+ try{
+  const [audio,details]=await Promise.all([binary(id,'meter.pcm'),binary(id,'trace.json')]);
+  if(!current())return;
+  if(!details||!audio||audio.byteLength!==row.samples*2||row.samples<6400||row.samples>16000*600)throw Error();
+  const list=JSON.parse(new TextDecoder().decode(details)).frames;
+  if(!Array.isArray(list)||!list.length||list.length>liveHistoryLimit)throw Error();
+  const duration=row.samples/16000;
+  let previous=0;
+  const frames=list.map(([time,y])=>{
+   if(!Number.isFinite(time)||time<=previous||!Number.isFinite(y)||y<0||y>150)throw Error();
+   previous=time;return {time,y};
+  });
+  if(Math.abs(previous-duration)>.001)throw Error();
+  meterReplayPanel({...row,duration,frames,chunks:[new Int16Array(audio)]});
+ }catch{
+  if(current())panel('无法读取测音','<p>录音或音高轨迹不完整。其他录音仍可正常打开。</p>'+
+   item('返回我的录音','查看其他记录','recordings()')+
+   item('删除这条记录','仅删除这次测音',`confirmMeterRemoval('${id}')`));
+ }
+}
+function manageMeter(){
+ if(!activeMeter?.id||meterExport)return;
+ stopMeterPlay(false);
+ panel('管理测音录音',
+  '<label class="mr-label" for="mrName">录音名称</label>'+
+  '<input id="mrName" type="text" maxlength="40" enterkeyhint="done" autocomplete="off">'+
+  '<div class="row actions"><button class="primary grow" onclick="renameMeter()">保存名称</button><button class="grow" onclick="meterReplayPanel(activeMeter)">取消</button></div>'+
+  item('删除这条录音','仅删除本机的录音和音高轨迹','confirmMeterRemoval(activeMeter.id)'));
+ const field=$('mrName');
+ field.value=activeMeter.name||'测音录音';
+ field.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)renameMeter()};
+}
+function renameMeter(){
+ const name=$('mrName').value.trim(),id=activeMeter.id;
+ if(!name)return toast('请输入录音名称');
+ if(!Phone.renameMeter(id,name))return toast('未能修改名称，请重试');
+ if(lastMeter?.id===id)lastMeter.name=name;
+ activeMeter.name=name;meterReplayPanel(activeMeter);toast('已更新录音名称');
+}
+function confirmMeterRemoval(id){
+ const row=allEntries().find(x=>x.kind==='meter'&&x.id===id);
+ if(!row)return recordings();
+ stopMeterPlay(true);
+ panel('删除这条测音？','<p>'+esc(new Date(row.at).toLocaleString())+' · '+(row.samples/16000).toFixed(1)+' 秒</p>'+
+  '<p>将删除本机的录音和音高轨迹，已导出的文件不受影响。</p>'+
+  `<div class="row actions"><button class="grow" onclick="recordings()">取消</button><button class="primary grow" id="mrConfirmDelete" onclick="removeMeter('${id}')">确认删除</button></div>`);
+}
+function removeMeter(id){
+ if(!allEntries().some(x=>x.kind==='meter'&&x.id===id))return recordings();
+ if(!Phone.remove(id))return toast('删除失败，请稍后重试');
+ if(lastMeter?.id===id)lastMeter=null;
+ if(page===3)profilePage();
+ recordings();toast('已删除测音录音');
 }
 function activityChart(rows){
  const days=Array.from({length:7},(_,i)=>{
@@ -99,7 +169,7 @@ function activityChart(rows){
  return days.map(d=>`<span aria-label="${d.label} ${time(d.seconds)}"><span style="height:${d.seconds?Math.max(9,Math.round(46*d.seconds/max)):3}px"></span>${d.label}</span>`).join('');
 }
 function profilePage(){
- const rows=logbook(),today=rows.filter(x=>day(x.at)===day(Date.now())),clips=entries().filter(x=>x.parent);
+ const rows=logbook(),today=rows.filter(x=>day(x.at)===day(Date.now())),clips=allEntries().filter(isRecording);
  const range=savedRange();
  $('profile').innerHTML=`<div class="page-title row"><h2 class="grow">我的</h2><small>本地练习档案</small></div>
  <div class="dashboard">
@@ -127,7 +197,7 @@ function aboutApp(){
   <p class="repo-address">${esc(Phone.repository())}</p>
   <div class="row actions"><button class="primary grow" onclick="send('repository')">打开仓库 ↗</button><button class="grow" onclick="send('repository',{copy:true})">复制链接</button></div>
  </article>
- <h3>数据保存在本机</h3><p>卸载或清除数据会移除曲库、模型与录音。重要录音请先从「跟唱」导出 WAV。</p>
+ <h3>数据保存在本机</h3><p>卸载或清除数据会移除曲库、模型与录音。测音回放可保存到「我的录音」。重要录音请提前导出到其他位置。</p>
  <h3>识别结果</h3><p>音高、音域和调性为估计值。分离后可能保留和声或乐器，请结合试听判断。</p>
  <h3>使用技巧</h3><p>左右拖动音高图定位，双指缩放时间轴。点击左侧钢琴键试听，点击歌词定位到乐句。</p>`);
 }

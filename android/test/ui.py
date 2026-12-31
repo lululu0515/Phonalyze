@@ -156,6 +156,17 @@ with sync_playwright() as pw:
         micEnd();
     }""")
     assert js("lastMeter.samples===1802*640&&lastMeter.frames.length===1802")
+    for w,h in [(320,600),(360,760),(420,844),(568,320),(640,360),(820,390)]:
+        page.set_viewport_size({'width':w,'height':h})
+        js("resize()")
+        assert js("""()=>{
+            const box=$('options');
+            return box.scrollWidth<=box.clientWidth+1 && ['mrLocal','mrSaveVid','mrSaveWav','meterPlayBtn'].every(id=>{
+                const button=$(id),rect=button.getBoundingClientRect();
+                return rect.height>=44 && rect.bottom<=innerHeight+1 && button.scrollWidth<=button.clientWidth+1;
+            });
+        }"""),(w,h)
+    page.set_viewport_size({'width':390,'height':810})
     page.locator('#mrSaveVid').click()
     page.wait_for_function("()=>meterExport?.sent")
     assert js("saved.mime==='video/mp4'&&saved.name.endsWith('.mp4')&&saved.bytes===1802*1280")
@@ -167,13 +178,14 @@ with sync_playwright() as pw:
     assert js('saved.cancelled')
     js("meterSaveDone('已取消导出')")
     assert page.locator('#mrSaveWav').is_enabled()
-    js("exportMeter(true)")
+    js("saveReplay('video')")
     js("meterSaveProgress(100);background()")
     assert page.locator('#mrSaveVid').is_disabled() and not js('saved.cancelled')
-    js("meterSaveDone('已取消保存');exportMeter(false)")
+    js("meterSaveDone('已取消保存');saveReplay('wav')")
     assert js("saved.mime==='audio/wav'&&saved.bytes===1802*1280+44&&!saved.trace")
-    js("meterSaveDone('已保存 WAV 音频');Phone.saveAppend=()=>false;exportMeter(true)")
+    js("meterSaveDone('已保存 WAV 音频');Phone.saveAppend=()=>false;saveReplay('video')")
     assert js("saved.cancelled&&!meterExport&&lastMeter.samples===1802*640")
+    js(Path(__file__).with_name("meter-library.js").read_text(encoding="utf-8"))
     page.reload()
     js("boot()")
     page.wait_for_function("()=>track&&lines.length>0",timeout=5500)
@@ -181,4 +193,4 @@ with sync_playwright() as pw:
     assert not failures,failures
     assert not errors,errors
     browser.close()
-print('Mobile UI, practice scoring, 6 layouts, meter export and repository actions passed')
+print('Mobile UI, practice scoring, 6 layouts, meter library, export and repository actions passed')

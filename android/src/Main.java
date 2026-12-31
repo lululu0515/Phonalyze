@@ -94,7 +94,8 @@ public class Main extends Activity {
                         InputStream data;
                         PendingLyrics lyrics=pendingLyrics;
                         if(lyrics!=null&&path.equals(lyrics.path))data=new FileInputStream(lyrics.file);
-                        else if(path.matches("(demo|[a-f0-9-]{36})/(pitch[.]json|tempo[.]bin|id3[.]bin|words[.]txt)"))
+                        else if(path.matches("(demo|[a-f0-9-]{36})/(pitch[.]json|tempo[.]bin|id3[.]bin|words[.]txt)")||
+                                path.matches("[a-f0-9-]{36}/(meter[.]pcm|trace[.]json)"))
                             data=new FileInputStream(new File(getFilesDir(),path));
                         else if(path.matches("[a-zA-Z0-9.-]+"))data=getAssets().open(path);
                         else throw new IOException();
@@ -163,8 +164,21 @@ public class Main extends Activity {
             PendingLyrics lyrics=pendingLyrics;
             if(lyrics!=null&&lyrics.path.equals(path))lyrics.valid.complete(ok);
         }
-        @JavascriptInterface public void remove(String id){
-            if(id.matches("[a-f0-9-]{36}"))Engine.remove(Engine.dir(Main.this,id));
+        @JavascriptInterface public boolean renameMeter(String id,String name){
+            if(name==null||name.trim().isEmpty()||name.length()>40)return false;
+            try{
+                File dir=Engine.dir(Main.this,id);
+                JSONObject row=new JSONObject(new String(Files.readAllBytes(new File(dir,"meta.json").toPath()),"UTF-8"));
+                if(!"meter".equals(row.optString("kind"))||!id.equals(row.optString("id")))return false;
+                Engine.writeMeta(dir,row.put("name",name.trim()));
+                return true;
+            }catch(Exception e){return false;}
+        }
+        @JavascriptInterface public boolean remove(String id){
+            if(!id.matches("[a-f0-9-]{36}"))return false;
+            File dir=Engine.dir(Main.this,id);
+            Engine.remove(dir);
+            return !dir.exists();
         }
         @JavascriptInterface public void pick(String kind,int how,String target){
             runOnUiThread(()->{

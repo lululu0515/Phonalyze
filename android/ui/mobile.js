@@ -4,7 +4,9 @@ const clamp=Music.clamp,note=n=>Music.note(n,{}),time=t=>Music.time(t,false),esc
 const ui=(id,val)=>{const el=$(id);if(el.textContent!==val)el.textContent=val}, toggle=(el,on)=>el.classList.toggle('active',on);
 const item=(title,sub,action,active=false)=>`<button class="list ${active?'active':''}" onclick="${esc(action)}"><div class="grow">${esc(title)}<small>${esc(sub)}</small></div>${active?'✓':'›'}</button>`;
 const demo={id:'demo',name:'暮色回声',mode:1,parent:''};
-const entries=()=>JSON.parse(Phone.list()).sort((a,b)=>b.at-a.at);
+const allEntries=()=>JSON.parse(Phone.list()).sort((a,b)=>b.at-a.at);
+// A measured clip has no parent song and never belongs in the song library.
+const entries=()=>allEntries().filter(x=>x.kind!=='meter');
 let song=demo,track,lines=[],stem='mix',page=0,t=0,a=-1,b=-1,speed=1,shift=0,run=false,showScores=false,span=6,drag=false,ready=false;
 let ctx,mic='',live=[],detector,buf=new Float32Array(2048),session=0,asset,hideTimer,job;
 const addons=[];
@@ -14,6 +16,7 @@ function toast(message){
 }
 function panel(name,html){
  ui('heading',name);$('options').innerHTML=html;
+ $('sheet').classList.toggle('meter-replay',!!$('mrChart'));
  if(!$('sheet').open)$('sheet').showModal();$('sheet').scrollTop=0;$('options').scrollTop=0;
 }
 function closeSheet(){$('sheet').close()}
@@ -615,7 +618,7 @@ function tickLive(){
  draw(true);
 }
 const liveHistoryLimit=15000;
-let micOrigin=0,meterChunks=[],meterSamples=0,lastMeter=null,meterSrc=null,meterPlayAt=0,meterPlayRaf=0,meterPos=0,meterExport=null;
+let micOrigin=0,meterChunks=[],meterSamples=0,lastMeter=null,activeMeter=null,meterSrc=null,meterPlayAt=0,meterPlayRaf=0,meterPos=0,meterExport=null;
 function meterRangeText(frames){
  const ys=frames.filter(f=>f.y>0).map(f=>Math.round(f.y));
  if(!ys.length)return '未检测到稳定音高';
@@ -624,13 +627,13 @@ function meterRangeText(frames){
 }
 function fillMeterAudio(out){
  let off=0;
- for(const chunk of lastMeter.chunks){
+ for(const chunk of activeMeter.chunks){
   for(let i=0;i<chunk.length&&off<out.length;i++,off++)out[off]=chunk[i]/32768;
  }
 }
 function meterFrameAt(pos){
- if(!lastMeter?.frames.length)return null;
- const fs=lastMeter.frames;
+ if(!activeMeter?.frames.length)return null;
+ const fs=activeMeter.frames;
  let lo=0,hi=fs.length;
  while(lo<hi){const m=(lo+hi)>>1;if(fs[m].time<pos)lo=m+1;else hi=m;}
  const p=fs[lo-1],q=fs[lo];
@@ -728,13 +731,13 @@ function paintMeterPitch(g,w,h,grid,pos,pitch){
 }
 function drawMeterReplay(pos=meterPos){
  const cv=$('mrChart');
- if(!$('sheet').open||!cv||!lastMeter?.bounds)return;
+ if(!$('sheet').open||!cv||!activeMeter?.bounds)return;
  const w=cv.clientWidth,h=cv.clientHeight;
  if(w<=meterLeft+meterRight||h<48)return;
  const dpr=Math.min(devicePixelRatio||1,2.5);
  if(!cv.grid||cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){
   cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);
-  cv.grid=meterGrid(w,h,dpr,lastMeter);
+  cv.grid=meterGrid(w,h,dpr,activeMeter);
  }
  const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);
  const y=meterFrameAt(pos)?.y||0,n=Math.round(y);
@@ -742,32 +745,32 @@ function drawMeterReplay(pos=meterPos){
  ui('mrNote',note(n));
  ui('mrFreq',y?(440*2**((y-69)/12)).toFixed(1)+' Hz':'— Hz');
  ui('mrCents',y?((y>=n?'+':'')+Math.round((y-n)*100)+' ct'):'— ct');
- const bar=$('meterProg')?.firstChild;if(bar)bar.style.transform=`scaleX(${(clamp(pos,0,lastMeter.duration)/Math.max(.01,lastMeter.duration)).toFixed(3)})`;
- const tm=$('meterPlayTime');if(tm)ui('meterPlayTime',`${clamp(pos,0,lastMeter.duration).toFixed(1)} / ${lastMeter.duration.toFixed(1)} s`);
+ const bar=$('meterProg')?.firstChild;if(bar)bar.style.transform=`scaleX(${(clamp(pos,0,activeMeter.duration)/Math.max(.01,activeMeter.duration)).toFixed(3)})`;
+ const tm=$('meterPlayTime');if(tm)ui('meterPlayTime',`${clamp(pos,0,activeMeter.duration).toFixed(1)} / ${activeMeter.duration.toFixed(1)} s`);
 }
 function stopMeterPlay(resetPos=true){
  cancelAnimationFrame(meterPlayRaf);meterPlayRaf=0;
  if(meterSrc){const s=meterSrc;meterSrc=null;try{s.onended=null;s.stop();s.disconnect()}catch{}}
  if(resetPos)meterPos=0;
- const btn=$('meterPlayBtn');if(btn)btn.textContent=meterPos>0?'继续播放':'播放刚刚这段';
- if(lastMeter&&$('mrChart'))drawMeterReplay(meterPos);
+ const btn=$('meterPlayBtn');if(btn)btn.textContent=meterPos>0?'继续播放':'播放录音';
+ if(activeMeter&&$('mrChart'))drawMeterReplay(meterPos);
 }
 function startMeterPlayAt(startAt=0){
- if(meterExport||!lastMeter||!lastMeter.samples)return;
+ if(meterExport||!activeMeter||!activeMeter.samples)return;
  stopMeterPlay(false);
  send('pause');
  ctx??=new AudioContext();ctx.resume();
- if(!lastMeter.audio){
-  const buffer=ctx.createBuffer(1,lastMeter.samples,16000);
+ if(!activeMeter.audio){
+  const buffer=ctx.createBuffer(1,activeMeter.samples,16000);
   fillMeterAudio(buffer.getChannelData(0));
-  lastMeter.audio=buffer;
+  activeMeter.audio=buffer;
  }
  const src=ctx.createBufferSource();
- src.buffer=lastMeter.audio;src.connect(ctx.destination);
- meterPos=clamp(startAt,0,Math.max(0,lastMeter.duration-.02));
+ src.buffer=activeMeter.audio;src.connect(ctx.destination);
+ meterPos=clamp(startAt,0,Math.max(0,activeMeter.duration-.02));
  meterSrc=src;meterPlayAt=ctx.currentTime-meterPos;
  const btn=$('meterPlayBtn');if(btn)btn.textContent='暂停播放';
- const dur=lastMeter.duration;
+ const dur=activeMeter.duration;
  const tick=()=>{
   if(meterSrc!==src)return;
   meterPos=clamp(ctx.currentTime-meterPlayAt,0,dur);
@@ -780,13 +783,13 @@ function startMeterPlayAt(startAt=0){
 }
 function toggleMeterPlay(){
  if(meterSrc)return stopMeterPlay(false);
- startMeterPlayAt(meterPos>=lastMeter.duration-.05?0:meterPos);
+ startMeterPlayAt(meterPos>=activeMeter.duration-.05?0:meterPos);
 }
-async function meterFile(take,video){
+async function meterFile(take,raw){
  // These Android ABIs use little-endian PCM16. Keep the original bytes for
  // both exports instead of round-tripping them through a full Float32 copy.
  const pcm=new Blob(take.chunks);
- if(video)return pcm;
+ if(raw)return pcm;
  const header=new DataView(await Music.wave(new Float32Array(0),16000).arrayBuffer());
  header.setUint32(4,pcm.size+36,true);
  header.setUint32(40,pcm.size,true);
@@ -797,19 +800,31 @@ function meterStamp(){
  return `${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 function meterSaveUI(){
- const task=meterExport, vid=$('mrSaveVid');
- if(!vid)return;
- for(const id of ['mrSaveWav','mrAgain','meterPlayBtn'])$(id).disabled=!!task;
+ const task=meterExport,vid=$('mrSaveVid');
+ if(!vid||!activeMeter)return;
+ for(const id of ['mrLocal','mrSaveWav','mrAgain','meterPlayBtn','mrManage'])$(id).disabled=!!task;
+ const saved=!!activeMeter.id;
+ $('mrManage').hidden=!saved;
+ $('mrLocal').innerHTML=task?.local?'正在保存…':saved?iconFor('folder')+'查看我的录音':iconFor('mic')+'保存到我的录音';
  vid.disabled=!!task&&(!task.video||task.cancelled||task.percent===100);
- vid.innerHTML=task?.video?(task.cancelled?'正在取消…':task.percent===100?'正在保存…':`取消 · ${task.percent}%`):iconFor('play')+'存为视频 (MP4)';
- ui('mrStatus',!task?'仅在本机生成，完成后选择保存位置。':task.cancelled?'正在停止导出':task.percent===100?'请选择保存位置':task.video?'正在合成音高画面和录音，关闭回放会取消。':'正在准备录音…');
+ vid.innerHTML=task?.video?(task.cancelled?'正在取消…':task.percent===100?'正在保存…':'取消 · '+task.percent+'%'):iconFor('play')+'存为视频 (MP4)';
+ let status=saved?'已保存 · '+new Date(activeMeter.at).toLocaleString():'保存后可在「我的 → 我的录音」中回放。';
+ if(task)status=task.local?'正在保存录音和音高轨迹…':task.cancelled?'正在停止导出':task.percent===100?'请选择保存位置':task.video?'正在合成音高画面和录音，关闭回放会取消。':'正在准备录音…';
+ ui('mrStatus',status);
 }
 function meterSaveProgress(percent){
  if(!meterExport)return;
  meterExport.percent=percent;meterSaveUI();
 }
-function meterSaveDone(message){
- meterExport=null;meterSaveUI();
+function meterSaveDone(message,record){
+ const task=meterExport;
+ meterExport=null;
+ if(record?.id&&task?.local){
+  Object.assign(task.take,{id:record.id,name:record.name});
+  if(page===3)profilePage();
+  if($('sheet').open&&$('heading').textContent==='我的录音')recordings();
+ }
+ meterSaveUI();
  if(message)toast(message);
 }
 function cancelMeterVideo(){
@@ -818,21 +833,23 @@ function cancelMeterVideo(){
  task.cancelled=true;meterSaveUI();
  if(task.sent)Phone.saveCancel();
 }
-async function exportMeter(video){
+async function saveReplay(target){
+ const video=target==='video',local=target==='local';
  if(meterExport){if(video)cancelMeterVideo();return;}
- const take=lastMeter;
+ const take=activeMeter;
  if(!take?.samples)return toast('还没有测音记录');
+ if(local&&take.id)return recordings();
  stopMeterPlay(false);
- const task=meterExport={video,percent:0,sent:false,cancelled:false};
+ const task=meterExport={video,local,take,percent:0,sent:false,cancelled:false};
  meterSaveUI();
  let started=false;
  try{
   // Transfer the original mono PCM once. Video rendering never plays or re-records it.
-  const blob=await meterFile(take,video);
+  const blob=await meterFile(take,video||local);
   if(task.cancelled)throw Error('已取消');
-  const name=`Phonalyze-测音-${meterStamp()}.${video?'mp4':'wav'}`;
-  started=Phone.saveBegin(name,video?'video/mp4':'audio/wav');
-  if(!started)throw Error('无法准备导出文件');
+  const name=local?'测音录音':`Phonalyze-测音-${meterStamp()}.${video?'mp4':'wav'}`;
+  started=Phone.saveBegin(name,local?'application/x-phonalyze-meter':video?'video/mp4':'audio/wav');
+  if(!started)throw Error('无法准备录音文件');
   const step=122880;
   for(let i=0;i<blob.size;i+=step){
    const slice=new Uint8Array(await blob.slice(i,i+step).arrayBuffer());
@@ -841,51 +858,65 @@ async function exportMeter(video){
    for(let j=0;j<slice.length;j+=8192)bin+=String.fromCharCode(...slice.subarray(j,j+8192));
    if(!Phone.saveAppend(btoa(bin)))throw Error('请检查可用空间');
   }
-  const trace=video?JSON.stringify({
-   bounds:take.bounds,range:meterRangeText(take.frames),
+  const trace=local||video?JSON.stringify({
+   at:take.at,range:meterRangeText(take.frames),
    frames:take.frames.map(f=>[f.time,f.y||0]),
-   segments:take.segs.map(s=>[(s.start+s.end)/2,s.y,note(s.n)])
+   bounds:video?take.bounds:undefined,
+   segments:video?take.segs.map(s=>[(s.start+s.end)/2,s.y,note(s.n)]):undefined
   }):'';
-  Phone.saveFinish(trace);
   task.sent=true;
+  Phone.saveFinish(trace);
  }catch(e){
   if(started)Phone.saveCancel();
-  meterSaveDone(task.cancelled?'已取消导出':'导出失败 · '+e.message);
+  meterSaveDone(task.cancelled?'已取消导出':(local?'保存失败 · ':'导出失败 · ')+e.message);
  }
 }
-function meterReplayPanel(){
- if(!lastMeter)return toast('还没有测音记录');
- if(!lastMeter.segs)lastMeter.segs=meterSegments(lastMeter.frames);
- if(!lastMeter.bounds)lastMeter.bounds=meterBounds(lastMeter.frames);
+function releaseMeter(){
+ stopMeterPlay(true);
+ if(activeMeter)activeMeter.audio=null;
+ activeMeter=null;
+}
+function meterReplayPanel(recording=lastMeter){
+ releaseMeter();
+ activeMeter=recording;
+ if(!activeMeter)return toast('还没有测音记录');
+ if(!activeMeter.segs)activeMeter.segs=meterSegments(activeMeter.frames);
+ if(!activeMeter.bounds)activeMeter.bounds=meterBounds(activeMeter.frames);
  meterPos=0;
- const dur=lastMeter.duration.toFixed(1);
- panel('测音回放',
+ const dur=activeMeter.duration.toFixed(1);
+ panel(activeMeter.name&&activeMeter.name!=='测音录音'?activeMeter.name:'测音回放',
   `<article class="mr-card">
    <div class="row mr-head">
     <strong id="mrNote">—</strong>
     <div class="grow"><div id="mrFreq">— Hz</div><small id="mrCents">— ct</small></div>
-    <small class="mr-meta">${dur} s · ${meterRangeText(lastMeter.frames)}</small>
+    <small class="mr-meta">${dur} s · ${meterRangeText(activeMeter.frames)}</small>
    </div>
    <canvas id="mrChart" aria-label="测音回放音高轨迹"></canvas>
    <div id="meterProg"><i></i></div>
    <div class="row"><small id="meterPlayTime" class="grow">0.0 / ${dur} s</small><small>点击轨迹可定位</small></div>
   </article>
+  <div class="mr-controls">
   <div class="row actions mr-btns">
-   <button id="meterPlayBtn" class="primary grow" onclick="toggleMeterPlay()">播放刚刚这段</button>
+   <button id="meterPlayBtn" class="primary grow" onclick="toggleMeterPlay()">播放录音</button>
    <button id="mrAgain" class="grow" onclick="startMic('meter')">再测一次</button>
   </div>
-  <div class="row actions mr-saves">
-   <button id="mrSaveWav" class="grow" onclick="exportMeter(false)">${iconFor('down')}存为音频 (WAV)</button>
-   <button id="mrSaveVid" class="grow" onclick="exportMeter(true)">${iconFor('play')}存为视频 (MP4)</button>
+  <div class="row actions mr-keep">
+   <button id="mrLocal" class="grow" onclick="saveReplay('local')"></button>
+   <button id="mrManage" hidden onclick="manageMeter()">管理</button>
   </div>
-  <p class="privacy" id="mrStatus" role="status"></p>`);
+  <div class="row actions mr-saves">
+   <button id="mrSaveWav" class="grow" onclick="saveReplay('wav')">${iconFor('down')}存为音频 (WAV)</button>
+   <button id="mrSaveVid" class="grow" onclick="saveReplay('video')">${iconFor('play')}存为视频 (MP4)</button>
+  </div>
+  <p class="privacy" id="mrStatus" role="status"></p>
+  </div>`);
  meterSaveUI();
  const cv=$('mrChart');
  if(cv){
   const seekAt=e=>{
    const r=cv.getBoundingClientRect();
    const frac=clamp((e.clientX-r.left-meterLeft)/Math.max(1,r.width-meterLeft-meterRight),0,1);
-   meterPos=frac*lastMeter.duration;drawMeterReplay();
+   meterPos=frac*activeMeter.duration;drawMeterReplay();
   };
   let pointer=null,resume=false;
   cv.onpointerdown=e=>{
@@ -905,7 +936,7 @@ function meterReplayPanel(){
  }
  requestAnimationFrame(()=>drawMeterReplay(0));
 }
-$('sheet').addEventListener('close',()=>{if(!$('sheet').open){silenceTones();cancelMeterVideo();stopMeterPlay(true);if(lastMeter)lastMeter.audio=null}});
+$('sheet').addEventListener('close',()=>{if(!$('sheet').open){silenceTones();cancelMeterVideo();releaseMeter()}});
 function startMic(kind){
  if(mic){stopMic();return}
  if(!track||!$("busy").hidden)return toast("请先完成分析");
@@ -981,7 +1012,7 @@ function micEnd(){
  const saved=type==='meter'&&meterSamples>=6400;
  if(saved){
   const duration=meterSamples/16000,origin=live.at(-1).time-duration;
-  lastMeter={chunks:meterChunks,samples:meterSamples,duration,frames:live.map(f=>({time:f.time-origin,y:f.y}))};
+  lastMeter={at:Date.now(),chunks:meterChunks,samples:meterSamples,duration,frames:live.map(f=>({time:f.time-origin,y:f.y}))};
  }
  meterChunks=[];meterSamples=0;
  updatePlay();ui('measure','实时测音');addons.forEach(x=>x.end?.(type));draw();
