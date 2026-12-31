@@ -174,6 +174,11 @@ with sync_playwright() as pw:
     assert js("saved.mime==='audio/wav'&&saved.bytes===1802*1280+44&&!saved.trace")
     js("meterSaveDone('已保存 WAV 音频');Phone.saveAppend=()=>false;exportMeter(true)")
     assert js("saved.cancelled&&!meterExport&&lastMeter.samples===1802*640")
+    page.reload()
+    js("boot()")
+    page.wait_for_function("()=>track&&lines.length>0",timeout=5500)
+    failures=js(Path(__file__).with_name("flows.js").read_text(encoding="utf-8"))
+    assert not failures,failures
     assert not errors,errors
     browser.close()
 print('Mobile UI, practice scoring, 6 layouts, meter export and repository actions passed')

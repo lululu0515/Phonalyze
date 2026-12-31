@@ -5,7 +5,6 @@ import android.net.Uri;
 import android.util.Base64;
 import android.util.Log;
 import java.io.*;
-import java.nio.file.Files;
 import org.json.JSONObject;
 
 /** One replay export owns its temporary files through the system document picker. */
@@ -94,9 +93,8 @@ final class MeterSave {
         if(uri==null){complete("已取消保存");return;}
         host.jobs.execute(()->{
             File file=movie==null?source:movie;
-            try(OutputStream out=host.getContentResolver().openOutputStream(uri,"wt")){
-                if(out==null||file.length()==0||Files.copy(file.toPath(),out)!=file.length())
-                    throw new IOException("Incomplete document");
+            try{
+                Engine.export(host,file,uri);
             }catch(Exception e){
                 Log.e("MeterSave","Copy failed",e);
                 complete("保存失败，请检查空间或换一个位置");

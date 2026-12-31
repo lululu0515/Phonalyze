@@ -33,7 +33,7 @@ function clearStats(){panel('确认清空练习统计？',item('确认清空','�
 async function revisit(id){
  const row=entries().find(x=>x.id===id);
  if(!row)return toast('对应录音已移除');
- closeSheet();await choose(row.parent);await attach(id);
+ closeSheet();if(await choose(row.parent))await attach(id);
 }
 let quiz=null,drill=null,training=false,timerId=null;
 const random=list=>list[Math.floor(Math.random()*list.length)];
@@ -45,6 +45,7 @@ function quizStart(kind){
  quiz={kind,answer,choices,root,at:Date.now()};question();replay();
 }
 function replay(){
+ silenceTones();
  if(quiz.kind)tone(quiz.root,.53);
  tone(quiz.kind?quiz.root+quiz.answer:quiz.answer,.72,quiz.kind?.63:0);
 }
@@ -61,6 +62,7 @@ function question(selected){
 }
 const drillNames=['模唱','长音稳定性','音阶跟唱','滑音练习'];
 function prepareDrill(kind,n){
+ silenceTones();
  send('pause');
  const r=savedRange(),root=n??(r?Math.round((r.high+r.low)/2)-(kind>=2?3:0):kind===0?random([55,57,59,60,62]):57);
  const targets=(kind===2?[0,2,4,5,7,5,4,2,0]:kind===3?[0,5]:[0]).map(x=>x+root);
@@ -72,20 +74,21 @@ function prepareDrill(kind,n){
  item('开始训练','看底部倒计时，结束后自动复盘',"startMic('drill')"));
 }
 function example(){
+ silenceTones();
  if(drill.kind===3){
   ctx??=new AudioContext();ctx.resume();
   const osc=ctx.createOscillator(),g=ctx.createGain(),s=ctx.currentTime;
   osc.frequency.setValueAtTime(440*2**((drill.targets[0]-69)/12),s);
   osc.frequency.exponentialRampToValueAtTime(440*2**((drill.targets[1]-69)/12),s+4);
   g.gain.setValueAtTime(.14,s);g.gain.exponentialRampToValueAtTime(.001,s+4.2);
-  osc.connect(g).connect(ctx.destination);osc.start();osc.stop(s+4.2);
+  osc.connect(g).connect(ctx.destination);scheduleTone(osc,s,s+4.2);
  }else drill.targets.forEach((n,i)=>tone(n,.96,i));
 }
 function drillFrame(f){
  const {seconds,targets,kind}=drill;
  const u=f.time-1;
  const target=kind===3?targets[0]+Math.max(0,u)/seconds*5:targets[Math.max(0,Math.floor(u))%targets.length];
- if(u>=seconds){training=false;stopMic();return}
+ if(u+1e-9>=seconds){training=false;stopMic();return}
  ui('lyric',u<0?'准备 · '+note(targets[0]):'目标 '+note(target)+'    '+(seconds-u).toFixed(1)+' s');
 }
 function finishDrill(){

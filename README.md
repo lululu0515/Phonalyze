@@ -1,6 +1,6 @@
 # Phonalyze · 音高工作台
 
-> **Android 测试分支 · v1.3.7**　[安卓使用说明、模型下载和 APK 构建](android/README.md) · [桌面版主分支](https://github.com/lululu0515/Phonalyze/tree/main)
+> **Android 测试分支 · v1.3.8**　[安卓使用说明、模型下载和 APK 构建](android/README.md) · [桌面版主分支](https://github.com/lululu0515/Phonalyze/tree/main)
 >
 > 在手机上分析本地歌曲、跟唱对比、逐句练习、测量音域和记录进步。支持 Android 10 及以上的 ARM64 手机与 x86_64 模拟器。以下内容为桌面版说明。
 

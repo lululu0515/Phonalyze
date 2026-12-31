@@ -3,14 +3,14 @@ function stableRange(frames){
  const notes=[];
  let group=[];
  function flush(){
-  if(group.length<2||group.at(-1).time-group[0].time<.44)return;
+  if(group.length<2||group.at(-1).time-group[0].time+1e-9<.44)return;
   const a=group.map(f=>f.y).sort((x,y)=>x-y);
   const mid=a[Math.floor(a.length/2)];
   if(a[Math.floor(a.length*.9)]-a[Math.floor(a.length*.1)]<.8)
    notes.push(Math.round(mid));
  }
  for(const f of frames){
-  if(!f.y||group.length&&(Math.abs(group[0].y-f.y)>.85||f.time-group.at(-1).time>.1)){
+  if(!f.y||group.length&&(Math.abs(group[0].y-f.y)>.85||f.time-group.at(-1).time>.1+1e-9)){
    flush();group=[];
   }
   if(f.y)group.push(f);
@@ -42,21 +42,28 @@ function bestKey(blocks,range){
 if(typeof module!=='undefined')module.exports={stableRange,fitKey,bestKey};
 
 function vocalDrill(frames,targets,seconds,glide=false){
- let voiced=0,hit=0,sum=0;
- const errors=[],perNote=targets.map(()=>({count:0,hits:0}));
+ // Microphone timestamps mark the end of a read (normally 640 samples at
+ // 16 kHz). A short read, silence or a gap must never count as a whole beat.
+ let covered=0,scored=0,hits=0,sum=0,squares=0,previous=0;
+ const perNote=targets.map(()=>({count:0,hits:0}));
  for(const f of frames){
-  if(f.time>seconds||f.time<.12||!f.y)continue;
-  const u=f.time/seconds,index=Math.min(targets.length-1,Math.floor(u*targets.length));
-  const ref=glide?targets[0]+u*(targets[1]-targets[0]):targets[index];
+  const start=Math.max(previous,f.time-(f.duration??.04)),end=Math.min(seconds,f.time);
+  previous=Math.max(previous,end);
+  const dt=end-start;
+  if(!f.y||dt<1e-9)continue;
+  covered+=dt;
+  if(end+1e-9<.12)continue; // Allow for pitch acquisition at the attack.
+  const index=Math.min(targets.length-1,Math.floor((start+dt/2)/seconds*targets.length));
+  const ref=glide?targets[0]+end/seconds*(targets[1]-targets[0]):targets[index];
   const error=100*(f.y-ref);
-  voiced++;perNote[index].count++;errors.push(error);sum+=error;
-  if(Math.abs(error)<=50){hit++;perNote[index].hits++}
+  scored+=dt;perNote[index].count++;sum+=error*dt;squares+=error*error*dt;
+  if(Math.abs(error)<=50){hits+=dt;perNote[index].hits++}
  }
- if(!voiced)return null;
- const mean=sum/voiced;
- const spread=Math.sqrt(errors.reduce((s,x)=>s+(x-mean)**2,0)/voiced);
- const coverage=Math.min(100,Math.round(4000*voiced/seconds));
- const score=Math.round(hit/voiced*100);
+ if(!scored)return null;
+ const mean=sum/scored;
+ const spread=Math.sqrt(Math.max(0,squares/scored-mean*mean));
+ const coverage=Math.min(100,Math.round(100*covered/seconds));
+ const score=Math.round(100*hits/scored);
  return {coverage,score,bias:Math.round(mean),deviation:Math.round(spread),perNote};
 }
 if(typeof module!=='undefined')module.exports.vocalDrill=vocalDrill;

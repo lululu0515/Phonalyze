@@ -157,7 +157,7 @@ body.is-live #lyric {
 /* ==================== 2. PURE CRYSTAL FRESNEL SPECULAR RIM ==================== */
 /* Strictly colorless optical edge highlight on floating glass controls ONLY.
    Zero cyan/purple/pink rainbow borders! */
-nav, #stems, #libTabs, #lyric, #track, dialog#sheet, .search, aside,
+nav, #stems, #libTabs, #lyric, #track, dialog#sheet, .search,
 .controls #speed, .controls #loop, .controls .skip {
   position: relative;
 }
@@ -552,7 +552,11 @@ main {
   border: 0.5px solid rgba(17, 19, 24, 0.08) !important;
   border-radius: 999px;
 }
-.mr-btns button:disabled, .mr-saves button:disabled { opacity: .52; }
+.review-legend { display: flex; gap: 18px; font-size: 13px; }
+.review-legend span { display: flex; align-items: center; gap: 6px; }
+.review-legend span::before { content: ""; width: 18px; height: 3px; background: var(--accent); border-radius: 3px; }
+.review-legend span:last-child::before { background: var(--second); }
+.controls button:disabled, #seek:disabled, .mr-btns button:disabled, .mr-saves button:disabled { opacity: .52; }
 .mr-saves svg {
   width: 15px;
   height: 15px;
@@ -1290,6 +1294,7 @@ dialog#sheet::backdrop {
 }
 
 aside {
+  position: fixed;
   border-radius: 999px !important;
   padding: 12px 20px !important;
   background: rgba(255, 255, 255, 0.72) !important;
@@ -1299,6 +1304,7 @@ aside {
   border: none !important;
   box-shadow: var(--shadow-float), var(--inner-glass) !important;
 }
+#sheet #toast { position: absolute; bottom: 12px; }
 #toast {
   background: rgba(17, 19, 24, 0.88) !important;
   color: #ffffff !important;

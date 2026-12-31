@@ -1,5 +1,5 @@
 'use strict';
-let take=null,referenceStart=0,manual=0,until=0,started=false;
+let take=null,referenceStart=0,manual=0,until=0;
 const offset=()=>referenceStart+manual/1000;
 const mine=s=>s-offset();
 const takes=()=>entries().filter(x=>x.parent===song.id);
@@ -46,30 +46,40 @@ function saveTrack(kind){
 function sing(from=0,to=0){
  if(mic)return;
  if(!$('busy').hidden)return toast('请等待分析完成');
+ if((to||track.duration)-from<.5)return toast('当前片段短于半秒，请选择更长的乐句');
  closeSheet();setLoop(-1,-1);speed=1;params();
- until=to||track.duration;started=false;
- if(to||t>track.duration-.4)t=from;
+ until=to||track.duration;
+ if(to||t>track.duration-.5)t=from;
  if(stem==='mine')stem='mix';
  if(song.mode&&stem==='mix')stem='back';
  stems();openTrack(false);startMic('take');
 }
 async function attach(id,auto=false){
  const x=takes().find(k=>k.id===id);if(!x)return;
+ const turn=++session;
  send('pause');
- const data=await readTrack(x);if(song.id!==x.parent)return;
- Music.prepare(data,{smoothing:1,cutoff:55,tuning:440,minConfidence:0});
+ let data;
+ try{
+  data=await readTrack(x);
+  if(turn!==session||song.id!==x.parent)return;
+  Music.prepare(data,{smoothing:1,cutoff:55,tuning:440,minConfidence:0});
+ }catch(e){
+  if(turn===session)toast('无法读取录音 · '+e.message);
+  return;
+ }
  take=Object.assign(data,x);
  referenceStart=x.start/1000;manual=Number(localStorage['delay'+id]||0);
  shift=Number(localStorage['key'+id]||0);
  setLoop(-1,-1);stem='mix';t=clamp(offset(),0,track.duration);params();stems();openTrack(false);
  if(auto){localStorage['key'+id]=shift;addons.forEach(x=>x.scored?.(take))}
- if(auto&&lesson>=0&&Math.abs(phrases()[lesson].from-referenceStart)<.3)lessonAt(lesson);
+ if(auto&&lesson>=0&&Math.abs(phrases()[lesson]?.from-referenceStart)<.3)lessonAt(lesson);
  else review();
 }
 function review(){
  if(!take)return;
  const total=getScore(Math.max(0,offset()),Math.min(track.duration,offset()+take.duration));
- panel('演唱复盘',`<p class="cut">${esc(take.name)} · 紫色曲线为我的演唱</p>
+ panel('演唱复盘',`<p class="cut">${esc(take.name)}</p>
+ <p class="review-legend"><span>参考音高</span><span>我的演唱</span></p>
  <article class="score-board">
  <div><small>命中率</small><strong>${total.score==null?'—':total.score+'%'}</strong></div>
  <div><small>有效覆盖</small><strong>${total.coverage}%</strong></div>
@@ -92,7 +102,7 @@ function discard(){
 function delayBy(delta){
  manual=clamp(manual+delta,-Math.min(30000,Math.round((referenceStart+take.duration-.1)*1000)),Math.min(30000,Math.round((track.duration-referenceStart-.1)*1000)));
  localStorage['delay'+take.id]=manual;
- if(stem==='mine'){stem='mix';stems();openTrack(false)}
+ if(stem==='mine')openTrack(false);
  review();draw();
 }
 function alignTake(){
@@ -104,20 +114,20 @@ function alignTake(){
    let ref=Music.at(track,f.time+offset()+k/1000);
    if(ref?.y)total+=Math.max(0,1-Math.abs(ref.y+shift-f.y)/1.8);
   }
-  if(total>best){best=total;delta=k}
+  if(total>best+1e-8||Math.abs(total-best)<1e-8&&Math.abs(k)<Math.abs(delta)){best=total;delta=k}
  }
  if(best<4)return toast('可对比音高不足，请手动调整');
  delayBy(delta);
 }
 function listen(kind,from=Math.max(0,offset()),to=0){
  closeSheet();go(0);
- if(kind==='mine'){from=Math.max(0,from,offset());to=Math.min(to||Infinity,offset()+take.duration,track.duration)}
+ if(kind==='mine'){from=Math.max(0,from,offset());to=Math.min(to||Infinity,offset()+take.duration)}
  t=from;stem=kind;stems();setLoop(-1,-1);openTrack(true);
  if(to>from+.35&&arguments.length>1)setLoop(from,to);
 }
 function phrase(i){
  const p=phrases()[i],s=getScore(p.from,p.to);
- panel(p.text,`<p>${showScore(s)}</p><p>${s.bias===null?'':s.bias>0?'平均偏高 '+s.bias+' ct':'平均偏低 '+Math.abs(s.bias)+' ct'}</p>`+sheetFor(p)+
+ panel(p.text,`<p>${showScore(s)}</p><p>${s.bias===null?'':s.bias===0?'平均偏差 0 ct':s.bias>0?'平均偏高 '+s.bias+' ct':'平均偏低 '+Math.abs(s.bias)+' ct'}</p>`+sheetFor(p)+
  item('循环原曲',time(p.from),'listen("mix",'+p.from+','+p.to+')')+
  item('循环我的演唱','按校正后的位置试听','listen("mine",'+p.from+','+p.to+')')+
  item('再唱一次','仅录制这一句',`sing(${p.from},${p.to})`)+item('返回复盘','查看其他乐句','review()'));
@@ -137,14 +147,11 @@ addons.push({
  open:spec=>{
   send('speed',{speed,pitch:stem==='mine'?1:2**(shift/12)});
   if(stem==='mine'){
-   if(mine(t)<0||mine(t)>=take.duration)t=Math.max(0,offset());
    Object.assign(spec,{id:take.id,title:take.name,stem:take.mode?'voice':'mix',ms:Math.round(mine(t)*1000)});
   }
  },
  seek:v=>stem==='mine'?Math.max(0,v-offset()*1000):v,
  position:v=>stem==='mine'?v+offset():v,
  plot:(paint,color)=>{if(take)paint(take.frames,color,0,offset())},
- ready:type=>{if(type==='take'){started=true;send('play')}},
- tick:(ms,playing)=>{if(mic==='take'&&started&&(ms/1000>=until-.045||live.length>15&&!playing))stopMic()},
- end:type=>{if(type==='take'){started=false;send('pause')}}
+ end:type=>{if(type==='take'){until=0;pollPlayer()}}
 });

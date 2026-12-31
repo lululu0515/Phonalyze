@@ -43,6 +43,7 @@ public class Main extends Activity {
     };
     File exporting;
     volatile MeterSave meterSave;
+    private volatile PendingLyrics pendingLyrics;
     String task="",parent="";
     int mode;
     static final String REPOSITORY="https://github.com/lululu0515/Phonalyze";
@@ -91,7 +92,9 @@ public class Main extends Activity {
                     String path=url.substring(HOST.length());
                     try{
                         InputStream data;
-                        if(path.matches("(demo|[a-f0-9-]{36})/(pitch[.]json|tempo[.]bin|id3[.]bin|words[.]txt)"))
+                        PendingLyrics lyrics=pendingLyrics;
+                        if(lyrics!=null&&path.equals(lyrics.path))data=new FileInputStream(lyrics.file);
+                        else if(path.matches("(demo|[a-f0-9-]{36})/(pitch[.]json|tempo[.]bin|id3[.]bin|words[.]txt)"))
                             data=new FileInputStream(new File(getFilesDir(),path));
                         else if(path.matches("[a-zA-Z0-9.-]+"))data=getAssets().open(path);
                         else throw new IOException();
@@ -132,6 +135,7 @@ public class Main extends Activity {
     }
     @Override public void onDestroy(){
         MeterSave pending=meterSave;if(pending!=null)pending.cancel();
+        PendingLyrics lyrics=pendingLyrics;if(lyrics!=null)lyrics.valid.cancel(false);
         recording=false;if(download!=null)download.cancel();Engine.stopped=true;Engine.cancel(true);jobs.shutdown();
         unbindService(link);web.removeJavascriptInterface("Phone");web.destroy();web=null;super.onDestroy();
     }
@@ -150,7 +154,14 @@ public class Main extends Activity {
         @JavascriptInterface public void cancel(){
             ModelStore current=download;
             if(current!=null)current.cancel();
-            else {Engine.stopped=true;Engine.cancel(true);}
+            else {
+                Engine.stopped=true;Engine.cancel(true);
+                PendingLyrics lyrics=pendingLyrics;if(lyrics!=null)lyrics.valid.cancel(false);
+            }
+        }
+        @JavascriptInterface public void checkedLyrics(String path,boolean ok){
+            PendingLyrics lyrics=pendingLyrics;
+            if(lyrics!=null&&lyrics.path.equals(path))lyrics.valid.complete(ok);
         }
         @JavascriptInterface public void remove(String id){
             if(id.matches("[a-f0-9-]{36}"))Engine.remove(Engine.dir(Main.this,id));
@@ -212,11 +223,13 @@ public class Main extends Activity {
             if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
                 requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},9);return;
             }
-            microphone(o.optString("song",""),o.optInt("start",0));break;
+            microphone(o.optString("song",""),o.optInt("start",0),o.optInt("end",0));break;
         case "export":
             String stem=o.getString("stem");
             if(!stem.matches("mix|voice|back"))return;
-            exporting=new File(Engine.dir(this,o.getString("id")),stem+".wav");
+            File source=new File(Engine.dir(this,o.getString("id")),stem+".wav");
+            if(!source.isFile()||source.length()<=44){msg("音轨不存在或为空，请重新导入");return;}
+            exporting=source;
             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("audio/wav")
                 .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,o.getString("name")+".wav"),5);
             break;
@@ -227,7 +240,7 @@ public class Main extends Activity {
         super.onRequestPermissionsResult(code,permissions,result);
         if(code==9)web.postDelayed(()->js("permission("+(result.length>0&&result[0]==PackageManager.PERMISSION_GRANTED)+")"),250);
     }
-    void microphone(String song,int start){
+    void microphone(String song,int start,int end){
         if(busy||recording||!visible){js("micEnd()");msg("请在前台完成分析后再录音");return;}
         recording=true;
         new Thread(()->{
@@ -242,23 +255,41 @@ public class Main extends Activity {
                 mic.startRecording();
                 if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException();
                 byte[] buffer=new byte[1280];
+                // The native sample limit and player completion independently
+                // stop follow-along capture, even when WebView frames are late.
+                int cap=(int)(rate*2L*Math.min(480000,Math.max(0,end-start))/1000);
+                if(take!=null){
+                    FutureTask<Boolean> begin=new FutureTask<>(()->recording&&visible&&player!=null&&
+                        player.startTake(song,start,()->recording=false));
+                    runOnUiThread(begin);
+                    if(!begin.get(3,TimeUnit.SECONDS)){
+                        if(recording)msg("参考音轨无法播放，已停止录音");
+                        return;
+                    }
+                }
                 js("micReady()");
                 while(recording){
-                    int n=mic.read(buffer,0,buffer.length);
+                    int size=take==null?buffer.length:Math.min(buffer.length,cap-take.bytes);
+                    if(size<=0)break;
+                    int n=mic.read(buffer,0,size);
                     if(n<=0)throw new IOException();
                     if(take!=null)take.append(buffer,n);
                     js("sample('"+Base64.encodeToString(buffer,0,n,Base64.NO_WRAP)+"')");
-                    if(take!=null&&take.bytes>=rate*2*480)break;
                 }
                 completed=true;
             }catch(Exception e){msg("麦克风不可用，请检查权限或其他录音应用");}
             finally{
                 recording=false;if(mic!=null)mic.release();
-                if(take!=null){
-                    try{take.close();}catch(IOException e){completed=false;}
-                    if(completed&&!jobs.isShutdown())saveTake(take);else Engine.remove(take.dir);
-                }
-                js("micEnd()");
+                if(take!=null)try{take.close();}catch(IOException e){completed=false;}
+                Takes clip=take;
+                boolean saved=completed;
+                runOnUiThread(()->{
+                    if(clip!=null&&player!=null)player.finishTake();
+                    js("micEnd()");
+                    if(clip!=null){
+                        if(saved&&!jobs.isShutdown())saveTake(clip);else Engine.remove(clip.dir);
+                    }
+                });
             }
         },"PitchInput").start();
     }
@@ -277,15 +308,17 @@ public class Main extends Activity {
             if(pending!=null)pending.save(result==RESULT_OK&&data!=null?data.getData():null);
             return;
         }
-        if(result!=RESULT_OK||data==null||data.getData()==null)return;
+        Uri uri=result==RESULT_OK&&data!=null?data.getData():null;
         if(request==5){
-            File src=exporting;
+            File src=exporting;exporting=null;
+            if(uri==null)return;
             jobs.execute(()->{
-                try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){
-                    Files.copy(src.toPath(),out);msg("已导出 WAV");
-                }catch(Exception e){msg("保存失败 · "+e.getMessage());}
+                try{
+                    Engine.export(this,src,uri);
+                    msg("已导出 WAV");
+                }catch(Exception e){msg("保存失败，请检查空间或换一个位置");}
             });
-        }else if(request==1)load(data.getData());
+        }else if(request==1&&uri!=null)load(uri);
     }
     void installModel(Uri uri,int first){
         if(busy||recording){msg("请先完成当前任务");return;}
@@ -306,6 +339,34 @@ public class Main extends Activity {
             js("modelDone("+JSONObject.quote(result)+")");
         });
     }
+    private static final class PendingLyrics {
+        final File file;
+        final String path;
+        final CompletableFuture<Boolean> valid=new CompletableFuture<>();
+        PendingLyrics(File dir)throws IOException{
+            file=File.createTempFile("words-",".tmp",dir);
+            path=dir.getName()+"/"+file.getName();
+        }
+    }
+    // Keep the previous lyrics until the same parser used for playback has
+    // accepted the candidate. Only the import worker waits for the WebView.
+    void importLyrics(Uri uri,String id)throws Exception{
+        File dir=Engine.dir(this,id);
+        PendingLyrics lyrics=new PendingLyrics(dir);
+        pendingLyrics=lyrics;
+        try{
+            Engine.copy(getContentResolver().openInputStream(uri),lyrics.file,2000000);
+            if(lyrics.file.length()==0)throw new IOException("歌词文件为空");
+            js("checkLyrics("+JSONObject.quote(lyrics.path)+")");
+            if(!lyrics.valid.get(15,TimeUnit.SECONDS))throw new IOException("没有可用歌词，请选择 LRC、SRT 或文本文件");
+            if(Engine.stopped)throw new IOException("已取消");
+            Files.move(lyrics.file.toPath(),new File(dir,"words.txt").toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            js("reloadLyrics("+JSONObject.quote(id)+")");
+        }catch(CancellationException e){throw new IOException("已取消");}
+        catch(TimeoutException e){throw new IOException("歌词校验超时，请重试");}
+        finally{pendingLyrics=null;lyrics.file.delete();}
+    }
     void load(Uri uri){
         if(task.equals("model")){installModel(uri,-1);return;}
         final String kind=task,id=parent;final int m=mode;
@@ -313,8 +374,7 @@ public class Main extends Activity {
         jobs.execute(()->{
             try{
                 if(kind.equals("lyrics")){
-                    Engine.copy(getContentResolver().openInputStream(uri),new File(Engine.dir(this,id),"words.txt"),2000000);
-                    js("reloadLyrics()");
+                    importLyrics(uri,id);
                 }else{
                     JSONObject song=Engine.load(this,uri,m,kind.equals("take")?id:"");
                     js("imported("+song.toString()+")");

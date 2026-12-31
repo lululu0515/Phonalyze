@@ -6,6 +6,7 @@ import android.provider.OpenableColumns;
 import java.io.*;
 import java.nio.*;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.UUID;
 import org.json.*;
 
@@ -23,6 +24,7 @@ final class Engine {
         return "本地音频";
     }
     static void copy(InputStream source,File file,long max)throws IOException{
+        if(source==null)throw new IOException("无法读取文件，请重新选择");
         try(InputStream in=source;OutputStream out=new BufferedOutputStream(new FileOutputStream(file))){
             byte[] data=new byte[65536];int n;
             while((n=in.read(data))!=-1){
@@ -30,6 +32,14 @@ final class Engine {
                 if(stopped)throw new IOException("已取消");
                 out.write(data,0,n);
             }
+        }
+    }
+    static void export(Context ctx,File source,Uri uri)throws IOException{
+        if(source==null||!source.isFile()||source.length()==0)throw new IOException("导出文件不存在或为空");
+        long expected=source.length();
+        // Document providers can fail when the output stream is closed.
+        try(OutputStream out=ctx.getContentResolver().openOutputStream(uri,"wt")){
+            if(out==null||Files.copy(source.toPath(),out)!=expected)throw new IOException("文件写入不完整");
         }
     }
     static void remove(File dir){
@@ -46,7 +56,15 @@ final class Engine {
         File d=dir(ctx,"demo");d.mkdirs();
         for(String stem:new String[]{"mix","voice","back"}){
             File file=new File(d,stem+".wav");
-            if(!file.exists())copy(ctx.getAssets().open(file.getName()),file,5000000);
+            try(InputStream in=ctx.getAssets().open(file.getName())){
+                // Repair empty/truncated demo copies left by an interrupted first start.
+                if(file.isFile()&&file.length()==in.available())continue;
+                File tmp=File.createTempFile("demo-",".tmp",d);
+                try{
+                    Files.copy(in,tmp.toPath(),StandardCopyOption.REPLACE_EXISTING);
+                    Files.move(tmp.toPath(),file.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+                }finally{tmp.delete();}
+            }
         }
     }
     static void decode(File source,File dir,int mode)throws Exception {
@@ -126,13 +144,17 @@ final class Engine {
             }
             decode(src,d,mode);
             src.delete();
-            return save(d,title,parent,0,mode);
-        }finally{done=new File(d,"meta.json").isFile();if(!done)remove(d);}
+            JSONObject saved=save(d,title,parent,0,mode);
+            done=true;
+            return saved;
+        }finally{if(!done)remove(d);}
     }
     static JSONObject save(File dir,String name,String parent,long start,int mode)throws Exception{
         JSONObject meta=new JSONObject().put("id",dir.getName()).put("name",name).put("parent",parent)
             .put("at",System.currentTimeMillis()).put("start",start).put("mode",mode);
-        Files.write(new File(dir,"meta.json").toPath(),meta.toString().getBytes("UTF-8"));
+        File tmp=new File(dir,"meta.tmp");
+        Files.write(tmp.toPath(),meta.toString().getBytes("UTF-8"));
+        Files.move(tmp.toPath(),new File(dir,"meta.json").toPath(),StandardCopyOption.ATOMIC_MOVE);
         return meta;
     }
 }

@@ -32,7 +32,7 @@ for abi,arch in [('arm64-v8a','aarch64'),('x86_64','x86_64')]:
         (dest/'libonnxruntime.so').write_bytes(aar.read(f'jni/{abi}/libonnxruntime.so'))
     run(tool/'clang','--target='+target+'29','-shared','-Wl,-z,max-page-size=16384','-Wl,--gc-sections,--exclude-libs,ALL,--no-undefined','-s','native/bridge.c',f'native/target/{target}/release/libphonalyze_mobile.a','-ldl','-lm','-llog','-o',dest/'libphonalyze.so')
 shutil.copytree('ui',b/'assets',dirs_exist_ok=True)
-for f in ['music','tempo','pitch','tonality','id3','lyrics','demo']:
+for f in ['music','tempo','pitch','tonality','id3','lyrics']:
     shutil.copyfile('../'+f+'.js',b/f'assets/{f}.js')
 run('node','demo.cjs')
 run(bt/'aapt2','compile','--dir','res','-o',b/'res.zip')

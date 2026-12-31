@@ -18,7 +18,7 @@ function panel(name,html){
 }
 function closeSheet(){$('sheet').close()}
 function back(){if($('sheet').open)closeSheet();else if(mic)stopMic();else if(page)go(0);else Phone.hide()}
-function background(){stopMeterPlay(true);if(live.length)stopMic();addons.forEach(x=>x.background?.())}
+function background(){silenceTones();stopMeterPlay(true);if(live.length)stopMic();addons.forEach(x=>x.background?.())}
 function go(n){
  stopMeterPlay();
  if(mic)stopMic();
@@ -34,7 +34,7 @@ function go(n){
  if(n===3)profilePage();
  document.querySelector('main').scrollTop=0;resize();animateChart();
 }
-function resize(){document.body.classList.toggle('wide',!page&&innerWidth>innerHeight&&innerHeight<600);draw()}
+function resize(){document.body.classList.toggle('wide',!page&&innerWidth>innerHeight&&innerHeight<600);draw();drawMeterReplay()}
 window.addEventListener('resize',resize);
 function boot(){
  if(ready)return;ready=true;initViews();
@@ -71,7 +71,8 @@ function imported(x){if(x.parent)addons.forEach(z=>z.imported?.(x));else choose(
 async function binary(id,file){const res=await fetch(id+'/'+file);return res.ok?res.arrayBuffer():null}
 async function readTrack(meta){
  if(meta.id==='demo'){
-  const d=createDemo();return {frames:d.frames,duration:d.duration,hop:d.hop,bpm:75,keys:[{start:0,name:'A 小调'}],words:Ly.practice};
+  const data=await (await fetch('demo-pitch.json')).json();
+  return {...data,bpm:75,keys:[{start:0,name:'A 小调'}],words:Ly.practice};
  }
  const d=await (await fetch(meta.id+'/pitch.json')).json();
  d.keys=Tonality.identify(d.chroma);delete d.chroma;
@@ -83,27 +84,57 @@ async function readTrack(meta){
 async function choose(id){
  if(mic)return toast('请先结束录音');
  const turn=++session,next=entries().find(x=>x.id===id&&!x.parent)||demo;
- if(mic)stopMic();
  send('pause');closeSheet();
  try{
   const data=await readTrack(next);if(turn!==session)return;
   Music.prepare(data,{smoothing:1,cutoff:55,tuning:440,minConfidence:+$('limit').value});
   song=next;track=data;t=0;run=false;stem='mix';speed=1;shift=0;setLoop(-1,-1);params();localStorage.last=song.id;
-  addons.forEach(x=>x.changed?.());go(0);
+  $('home').removeAttribute('inert');addons.forEach(x=>x.changed?.());go(0);
   if(asset)URL.revokeObjectURL(asset);
   asset=track.cover?URL.createObjectURL(track.cover):null;
   setArt($('cover'));updatePlay();
-  ui('song',titleOf(song));ui('end',time(track.duration));$('seek').max=track.duration;
-  stems();openTrack(false);lines=[];await reloadLyrics();draw();
- }catch(e){toast('加载失败 · '+e.message);if(next.id!=='demo')choose('demo')}
+  ui('song',titleOf(song));
+  stems();openTrack(false);lines=[];await reloadLyrics();
+  if(turn!==session)return false;
+  draw();return true;
+ }catch(e){
+  if(turn!==session)return false;
+  toast('加载失败 · '+e.message);
+  if(!track&&next.id!=='demo')await choose('demo');
+  return false;
+ }
 }
-async function reloadLyrics(){
- const current=song.id,raw=await binary(current,'words.txt');if(current!==song.id)return;
+function parseLyrics(text,duration){
+ if(!text?.trim()||/[\x00-\x08\x0b\x0e-\x1f]/.test(text))return {lines:[],approx:false};
+ const parsed=Ly.parse(text);
+ if(parsed.lines.length)return {lines:parsed.lines,approx:false};
+ return {lines:Ly.parse(Ly.distribute(text,duration)).lines,approx:true};
+}
+async function checkLyrics(path){
+ let ok=false;
  try{
-  const text=raw?Ly.decode(raw):track.words||'';
-  lines=Ly.parse(text).lines;track.approx=false;
-  if(text&&!lines.length){lines=Ly.parse(Ly.distribute(text,track.duration)).lines;track.approx=true}
- }catch(e){lines=[];toast('歌词无法解析')}
+  const res=await fetch(path);
+  if(res.ok)ok=parseLyrics(Ly.decode(await res.arrayBuffer()),track?.duration||60).lines.length>0;
+ }catch{}
+ finally{Phone.checkedLyrics(path,ok)}
+}
+let lyricRequest=0;
+async function reloadLyrics(current=song.id){
+ if(current!==song.id||!track)return;
+ const request=++lyricRequest,source=track;
+ let parsed;
+ try{
+  const raw=await binary(current,'words.txt');
+  if(raw)parsed=parseLyrics(Ly.decode(raw),source.duration);
+ }catch{}
+ if(request!==lyricRequest||source!==track)return;
+ // Ignore unreadable overrides left by interrupted imports in earlier builds.
+ if(!parsed?.lines.length){
+  try{parsed=parseLyrics(source.words||'',source.duration)}
+  catch{parsed={lines:[],approx:false};toast('歌词无法解析')}
+ }
+ lines=parsed.lines;track.approx=parsed.approx;
+ lesson=-1;
  draw();
 }
 function stems(){
@@ -111,21 +142,42 @@ function stems(){
  for(const x of addons)x.stems?.(data);
  $('stems').innerHTML=data.map(([k,name])=>`<button class="${stem===k?'active':''}" onclick="switchStem('${k}')">${name}</button>`).join('');
 }
-function switchStem(k){if(mic)return;stem=k;stems();openTrack(run);setLoop(a,b)}
+// Keep both tracks on the reference clock, including an imported take's
+// extra tail. Only scoring is limited to their intersection.
+function playbackBounds(){
+ if(stem!=='mine'||!take)return [0,track.duration];
+ return [Math.max(0,offset()),offset()+take.duration];
+}
+function timelineDuration(){return track?Math.max(track.duration,playbackBounds()[1]):0}
+function switchStem(k){
+ if(mic||k==='mine'&&!take)return;
+ stem=k;stems();openTrack(run);
+}
 function openTrack(playing){
  resetClock();
+ setLoop(a,b);
+ const [from,to]=playbackBounds();
+ const duration=timelineDuration();
+ $('seek').max=duration;ui('end',time(duration));
+ if(a>=0&&b>a&&(t<a||t>=b))t=a;
+ else if(t<from||t>=to)t=from;
  const spec={id:song.id,stem,title:song.name,ms:Math.round(t*1000),run:playing};
- addons.forEach(x=>x.open?.(spec));send('open',spec);pollPlayer();
+ addons.forEach(x=>x.open?.(spec));send('open',spec);pollPlayer();draw();
 }
 const playbackClock=new AudioClock();
 let epoch=0,raf=0;
 function resetClock(){epoch++;playbackClock.reset();cancelAnimationFrame(raf);raf=0}
-function pollPlayer(){send('state',{sent:performance.now(),epoch})}
+function pollPlayer(){if(!mic)send('state',{sent:performance.now(),epoch})}
 function play(){
  if(mic)return stopMic();
+ if(!track)return;
  resetClock();
  if(run)send('pause');
- else{if(t>=track.duration-.06)jump(0);send('play')}
+ else{
+  const [from,to]=playbackBounds();
+  if(t<from||t>=to-.06)jump(a>=0&&b>a?a:from);
+  send('play');
+ }
  pollPlayer();
 }
 function animateChart(){
@@ -136,18 +188,18 @@ function animateChart(){
   const now=performance.now();
   let position=playbackClock.read(now);
   if(a>=0&&b>a)position=Math.min(position,b);
-  t=clamp(position,0,track.duration);
+  t=clamp(position,...playbackBounds());
   draw(true);
   if(now-playbackClock.at<450)animateChart();
  });
 }
 function state(ms,playing,sent=0,reply=epoch){
- if(!track||drag||reply!==epoch)return;
+ if(mic||!track||drag||reply!==epoch)return;
  const now=performance.now();
  if(sent&&now-sent>350)return;
- addons.forEach(x=>x.tick?.(ms,playing));
  let pos=ms/1000;
  for(const x of addons)pos=x.position?.(pos)??pos;
+ pos=clamp(pos,...playbackBounds());
  const changed=run!==playing;
  run=playing;
  if(changed)updatePlay();
@@ -163,13 +215,19 @@ function state(ms,playing,sent=0,reply=epoch){
  animateChart();
 }
 function jump(v){
- if(mic)stopMic();
- t=clamp(v,0,track.duration);
+ if(!track||mic)return;
+ t=clamp(v,...playbackBounds());
  if(a>=0&&b>a&&(t<a||t>=b))setLoop(-1,-1);
  let ms=t*1000;for(const x of addons)ms=x.seek?.(ms)??ms;
  resetClock();send('seek',{ms:Math.round(ms)});draw();
 }
 function setLoop(x,y){
+ if(x>=0){
+  const [from,to]=playbackBounds();
+  x=Math.max(from,x);
+  if(y>=0)y=Math.min(y,to);
+  if(x>=to||y>=0&&y<=x)x=y=-1;
+ }
  a=x;b=y;ui('loop',a<0?'A·B':b<0?'设 B':'取消');toggle($('loop'),a>=0);
  const delay=stem==='mine'?offset():0;
  send('range',{a:x<0?-1:Math.round(Math.max(0,x-delay)*1000),b:y<0?-1:Math.round((y-delay)*1000)});
@@ -229,7 +287,7 @@ function sensitivityPanel(){
   <p class="privacy">数值越低，需要越大的声音才会被识别；实时测音和跟唱时也可直接在底部滑块调整。</p>`);
 }
 function deleteSong(){panel('确定删除这首歌？',item('删除','本机分析和关联录音将被删除，原文件不受影响','erase()'))}
-function erase(){const id=song.id;localStorage.removeItem('star:'+id);send('pause');for(const x of entries())if(x.id===id||x.parent===id)Phone.remove(x.id);choose('demo')}
+function erase(){const id=song.id;localStorage.removeItem('star:'+id);send('pause');for(const x of entries())if(x.id===id||x.parent===id){Phone.remove(x.id);delete localStorage['delay'+x.id];delete localStorage['key'+x.id]}choose('demo')}
 function stats(){
  const bins=new Map();
  for(const {n,end,start} of track.notes)bins.set(n,(bins.get(n)||0)+end-start);
@@ -257,14 +315,28 @@ $('sens').oninput=e=>setMicSens(e.target.value);
 setMicSens(micSens);
 $('seek').oninput=e=>jump(+e.target.value);
 $('seek').onpointerdown=()=>drag=true;
-$('seek').onlostpointercapture=()=>{drag=false;pollPlayer()};
+$('seek').onpointerup=$('seek').onpointercancel=$('seek').onlostpointercapture=()=>{
+ if(drag){drag=false;pollPlayer()}
+};
 
+// Preview notes can be scheduled several seconds ahead. Stop both the current
+// and future notes before using the mic or leaving the exercise.
+const previewTones=new Set();
+function scheduleTone(osc,start,end){
+ previewTones.add(osc);
+ osc.onended=()=>previewTones.delete(osc);
+ osc.start(start);osc.stop(end);
+}
+function silenceTones(){
+ for(const osc of previewTones){osc.disconnect();osc.stop()}
+ previewTones.clear();
+}
 function tone(n,d=.65,delay=0){
  ctx??=new AudioContext();ctx.resume();
  const o=ctx.createOscillator(),g=ctx.createGain(),at=ctx.currentTime+delay;
  o.type='triangle';o.frequency.value=440*2**((n-69)/12);
  g.gain.setValueAtTime(.001,at);g.gain.linearRampToValueAtTime(.27,at+.014);g.gain.exponentialRampToValueAtTime(.001,at+d);
- o.connect(g).connect(ctx.destination);o.start(at);o.stop(at+d+.01);
+ o.connect(g).connect(ctx.destination);scheduleTone(o,at,at+d+.01);
 }
 let pressed=0,grid,lastReadout=-Infinity;
 let chartWidth=0,chartHeight=0,palette=null;
@@ -287,6 +359,7 @@ function draw(animated=false){
   palette['playhead-ring']||=palette.ink;
  }
  const {accent,second,soft:muted}=palette;
+ const activeColor=(mic?mic==='take':stem==='mine')?second:accent;
  const solo=mic&&mic!=='take';
  const liveNow=solo&&lastMicAt?lastMicTime+clamp((performance.now()-lastMicAt)/1000,0,0.06):solo?(live.at(-1)?.time||0):t;
  const now=liveNow;
@@ -304,24 +377,32 @@ function draw(animated=false){
  shownNote=displayMidi;
  ui('note',note(displayMidi));ui('freq',value?(440*2**((value-69)/12)).toFixed(1)+' Hz':'— Hz');
  ui('cents',value?((value>=displayMidi?'+':'')+Math.round((value-displayMidi)*100)+' ct'):'— ct');
- const lyric=lines[Ly.activeIndex(lines,t*1000)];
+ const lyric=t<track.duration&&lines[Ly.activeIndex(lines,t*1000)];
  const html=mic==='range'?'保持长音，再逐个换音':solo?'对着麦克风唱一个长音':lyric?lyric.words.length?lyric.words.map(x=>x.start<=t*1000?'<b>'+esc(x.text)+'</b>':esc(x.text)).join(''):'<b>'+esc(lyric.text)+'</b>':lines.length?'···':'＋ 导入歌词';
  if(mic!=='drill'&&(mic!=='range'||live.length<6)&&$('lyric').innerHTML!==html)$('lyric').innerHTML=html;
- ui('elapsed',time(t));$('seek').value=t;$('seek').style.setProperty('--level',100*t/track.duration+'%');
+ ui('elapsed',time(t));$('seek').value=t;$('seek').style.setProperty('--level',100*t/timelineDuration()+'%');
  }
  const at=solo?span*.86:Math.min(span*.42,now);
  const left=now-at,edge=50,px=(w-edge)/span,X=s=>edge+(s-left)*px;
  let low=solo?45:track.low+shift,high=solo?80:track.high+shift;
  if(!isFinite(low)){low=48;high=72}
- if(take&&!solo&&isFinite(take.low)){low=Math.min(low,take.low);high=Math.max(high,take.high)}
- if(solo&&value){low=Math.min(low,Math.floor(value));high=Math.max(high,Math.ceil(value))}
+ if(take&&!mic&&isFinite(take.low)){low=Math.min(low,take.low);high=Math.max(high,take.high)}
+ // Keep the whole sung range in view, including during pauses and when
+ // the reference contains only a few notes. Do not scale to a previous take.
+ if(mic){
+  low=Math.min(low,liveLow);high=Math.max(high,liveHigh);
+  if(high-low<8){
+   const mid=(low+high)/2;
+   low=Math.floor(mid-4);high=Math.ceil(mid+4);
+  }
+ }
  low-=2;high+=2;const step=(h-18)/(high-low+1),Y=n=>18+(high-n+.5)*step;
  grid={high,step,px};
  c.font='10px sans-serif';c.textAlign='center';c.textBaseline='middle';
  for(let n=low;n<=high;n++){
   const y=Y(n),black=[1,3,6,8,10].includes(n%12),active=pressed===n||!pressed&&Math.round(value)===n;
-  c.fillStyle=active?accent:black?palette['key-black']:palette['key-white'];c.fillRect(0,y-step/2,black?17:27,Math.max(1,step-.65));
-  c.fillStyle=active?accent:muted;
+  c.fillStyle=active?activeColor:black?palette['key-black']:palette['key-white'];c.fillRect(0,y-step/2,black?17:27,Math.max(1,step-.65));
+  c.fillStyle=active?activeColor:muted;
   if(active||n%12===0&&(!value||Math.abs(value-n)*step>13))c.fillText(note(n),38,y);
   c.globalAlpha=active?.14:black?.055:.0;c.fillRect(edge,y-step/2,w-edge,step-.4);c.globalAlpha=1;
  }
@@ -372,7 +453,7 @@ function draw(animated=false){
  else addons.forEach(x=>x.plot?.(curve,second));
  for(const p of [a,b])if(!solo&&p>=0){c.fillStyle=second;c.fillRect(X(p),0,2,h)}
  c.fillStyle=palette.ink;c.fillRect(X(now),16,1.4,h);
- if(value){c.beginPath();c.arc(X(now),Y(value),5.2,0,7);c.fillStyle=mic?second:accent;c.fill();c.strokeStyle=palette['playhead-ring'];c.lineWidth=2;c.stroke()}
+ if(value){c.beginPath();c.arc(X(now),Y(value),5.2,0,7);c.fillStyle=activeColor;c.fill();c.strokeStyle=palette['playhead-ring'];c.lineWidth=2;c.stroke()}
  if(mic)drawLiveLabels(live,left,span,X,Y,now,value,solo,solo?accent:second,w,h,step);
  if(showScores){
   if(solo&&frame?.y)markers.push({x:X(now),y:Y(frame.y),block:{n:frame.y-shift,confidence:frame.confidence}});
@@ -466,7 +547,8 @@ function drawScores(markers,now,edge,w,h,step){
  if(active)paint(active);
  for(const m of markers)if(m!==active)paint(m);
 }
-new ResizeObserver(draw).observe(canvas);
+// Draw outside the observer pass. Updating the lyric and controls can resize the canvas.
+new ResizeObserver(()=>requestAnimationFrame(()=>draw())).observe(canvas);
 let origin;
 const distance=ts=>Math.max(10,Math.abs(ts[0].clientX-ts[1].clientX));
 canvas.ontouchstart=e=>{
@@ -481,16 +563,22 @@ canvas.ontouchmove=e=>{
  else if(origin?.x)jump(origin.t+(origin.x-e.touches[0].clientX)/grid.px);
 };
 canvas.ontouchend=canvas.ontouchcancel=()=>{pressed=0;origin=null;drag=false;draw()};
+let liveLow=Infinity,liveHigh=-Infinity;
 let liveRaf=0,lastMicAt=0,lastMicTime=0,shownNote=0,dotY=0;
 let liveWin=[],liveEma=0,liveMiss=0,liveVoiced=false;
 function resetLiveFilter(){
  cancelAnimationFrame(liveRaf);liveRaf=0;lastMicAt=0;lastMicTime=0;
+ liveLow=Infinity;liveHigh=-Infinity;
  shownNote=0;dotY=0;liveWin=[];liveEma=0;liveMiss=0;liveVoiced=false;
  micGateOpen=false;micDb=-90;micLevel=0;
 }
 function toggleMicBar(on){
  $('threshold').hidden=on;
  $('micBar').hidden=!on;
+ // Seeking and changing speed would invalidate a follow-along recording's
+ // fixed reference offset. A drag would also suppress its end-of-phrase poll.
+ for(const el of document.querySelectorAll('#seek,#speed,#loop,.controls .skip'))el.disabled=on;
+ if(on){drag=false;origin=null}
  if(on)setMicSens(micSens);
 }
 function smoothDot(target,animate){
@@ -520,23 +608,25 @@ function filterLivePitch(rawY,conf){
 function tickLive(){
  if(!mic||page||document.hidden){liveRaf=0;return}
  liveRaf=requestAnimationFrame(tickLive);
+ if(mic==='take'){
+  const position=lastMicAt?lastMicTime+clamp((performance.now()-lastMicAt)/1000,0,.06):micOrigin;
+  t=clamp(position,micOrigin,until||track.duration);
+ }
  draw(true);
 }
 const liveHistoryLimit=15000;
-let meterChunks=[],meterSamples=0,lastMeter=null,meterSrc=null,meterPlayAt=0,meterPlayRaf=0,meterPos=0,meterExport=null;
+let micOrigin=0,meterChunks=[],meterSamples=0,lastMeter=null,meterSrc=null,meterPlayAt=0,meterPlayRaf=0,meterPos=0,meterExport=null;
 function meterRangeText(frames){
  const ys=frames.filter(f=>f.y>0).map(f=>Math.round(f.y));
  if(!ys.length)return '未检测到稳定音高';
  const lo=Math.min(...ys),hi=Math.max(...ys);
  return lo===hi?note(lo):note(lo)+' – '+note(hi);
 }
-function meterFloatSamples(){
- const out=new Float32Array(lastMeter.samples);
+function fillMeterAudio(out){
  let off=0;
  for(const chunk of lastMeter.chunks){
   for(let i=0;i<chunk.length&&off<out.length;i++,off++)out[off]=chunk[i]/32768;
  }
- return out;
 }
 function meterFrameAt(pos){
  if(!lastMeter?.frames.length)return null;
@@ -566,85 +656,100 @@ function meterSegments(frames){
  flush();
  return segs;
 }
-function paintMeterPitch(g,w,h,frames,dur,pos,segs,bounds,opts={}){
- const edge=opts.edge??38,topPad=opts.topPad??18,botPad=opts.botPad??12;
- const px=(w-edge-10)/Math.max(.1,dur),X=s=>edge+clamp(s,0,dur)*px;
- const [lo,hi]=bounds,step=(h-topPad-botPad)/(hi-lo+1),Y=n=>topPad+(hi-n+.5)*step;
- const cur=meterFrameAt(pos),curY=cur?.y||0,curN=curY?Math.round(curY):0;
- const accent=opts.accent||'#ff2d55',ink=opts.ink||'#111318',muted=opts.muted||'#5c6370';
- const fontSize=opts.fontSize??10;
- g.font=`600 ${fontSize}px sans-serif`;g.textAlign='center';g.textBaseline='middle';
+const meterLeft=40,meterRight=18;
+function meterGrid(w,h,dpr,take){
+ const [lo,hi]=take.bounds,top=18,bottom=h-12,step=(bottom-top)/(hi-lo+1);
+ const width=w-meterLeft-meterRight,scale=width/take.duration;
+ const X=t=>meterLeft+t*scale,Y=n=>top+(hi-n+.5)*step;
+ const base=document.createElement('canvas');
+ base.width=Math.round(w*dpr);base.height=Math.round(h*dpr);
+ const g=base.getContext('2d');
+ g.scale(dpr,dpr);g.font='600 10px sans-serif';g.textAlign='center';g.textBaseline='middle';
  for(let n=lo;n<=hi;n++){
-  const y=Y(n),black=[1,3,6,8,10].includes((n%12+12)%12),active=curN===n;
-  g.fillStyle=active?accent:black?'#232730':'#ffffff';
-  g.fillRect(0,y-step/2,black?edge*.36:edge*.56,Math.max(1,step-.6));
-  if(active||n%12===0){g.fillStyle=active?accent:muted;g.fillText(note(n),edge*.78,y);}
-  g.globalAlpha=active?.14:black?.05:0;g.fillRect(edge,y-step/2,w-edge,step-.4);g.globalAlpha=1;
+  const y=Y(n),black=[1,3,6,8,10].includes(n%12);
+  g.fillStyle=black?'#232730':'#e3e7ee';
+  g.fillRect(0,y-step/2,black?13:20,Math.max(1,step-.6));
+  if(black){g.fillStyle='#1113180d';g.fillRect(meterLeft,y-step/2,w-meterLeft,step)}
+  if(n%12===0){g.fillStyle='#5c6370';g.fillText(note(n),30,y)}
  }
- // Time ticks
- const tickStep=dur>14?4:dur>7?2:1;
- g.fillStyle=muted;
- for(let s=0;s<=Math.ceil(dur);s+=tickStep){
-  const x=X(s);if(x>w-10)break;
-  g.fillText(s.toFixed(0)+'s',x,topPad*.48);
-  g.fillStyle='rgba(17,19,24,0.08)';g.fillRect(x,topPad,1,h-topPad-botPad);g.fillStyle=muted;
+ const tick=[.2,.5,1,2,5,10,15,20,30,60,120,180,300,600].find(dt=>dt*scale>=38)||600;
+ for(let i=0;i*tick<=take.duration+1e-9;i++){
+  const sec=i*tick,x=X(sec);
+  g.fillStyle='#5c6370';g.fillText(take.duration>=60?time(sec):+sec.toFixed(1)+'s',x,9);
+  g.fillStyle='#11131814';g.fillRect(x,top,1,bottom-top);
  }
- // Full trajectory curve
- g.strokeStyle=accent;g.lineWidth=opts.lineWidth??2.4;g.lineCap=g.lineJoin='round';
- g.beginPath();let prev=null,conn=false;
- for(const f of frames){
-  if(f.y&&prev?.y&&f.time-prev.time<.12&&Math.abs(f.y-prev.y)<2.6){
-   if(!conn)g.moveTo(X(prev.time),Y(prev.y));
-   g.lineTo(X(f.time),Y(f.y));conn=true;
-  }else conn=false;
+ // Cache the full path and label placement. Playback only updates the cursor
+ // and visible labels, even on a ten-minute recording.
+ g.strokeStyle='#ff2d55';g.lineWidth=2.4;g.lineCap=g.lineJoin='round';
+ g.beginPath();let prev=null;
+ for(const f of take.frames){
+  if(f.y){
+   if(prev?.y&&f.time-prev.time<.12&&Math.abs(f.y-prev.y)<2.6)g.lineTo(X(f.time),Y(f.y));
+   else g.moveTo(X(f.time),Y(f.y));
+  }
   prev=f;
  }
  g.stroke();
- // Note segment pills
- const pillH=Math.round(fontSize*1.45);
- for(const seg of segs){
-  const x=X((seg.start+seg.end)/2);
-  if(curY&&Math.abs(x-X(pos))<fontSize*3&&Math.abs(seg.y-curY)<1.8)continue;
-  const label=note(seg.n),cy=Math.max(topPad+pillH*.6,Y(seg.y)-Math.max(pillH*.72,step*.7));
-  const tw=Math.max(fontSize*2.3,g.measureText(label).width+fontSize*.9);
-  g.beginPath();if(g.roundRect)g.roundRect(x-tw/2,cy-pillH/2,tw,pillH,pillH*.3);else g.rect(x-tw/2,cy-pillH/2,tw,pillH);
-  g.fillStyle='rgba(255,255,255,0.95)';g.fill();
-  g.strokeStyle='rgba(17,19,24,0.10)';g.lineWidth=.8;g.stroke();
-  g.fillStyle=accent;g.fillText(label,x,cy+.5);
+ const labels=[];
+ for(const seg of take.segs){
+  const x=clamp(X((seg.start+seg.end)/2),meterLeft+15,w-16);
+  const y=Math.max(top+9,Y(seg.y)-Math.max(11,step*.7));
+  if(!labels.some(p=>Math.abs(p.x-x)<33&&Math.abs(p.y-y)<17))labels.push({x,y,text:note(seg.n)});
  }
- // Playhead line + dot + floating active pitch pill
- const pxNow=X(pos);
- g.fillStyle=ink;g.fillRect(pxNow,topPad-2,opts.playheadW??1.6,h-topPad-botPad+2);
- if(curY){
-  const py=Y(curY);
-  g.beginPath();g.arc(pxNow,py,opts.dotR??5,0,7);g.fillStyle=accent;g.fill();
-  g.strokeStyle='#ffffff';g.lineWidth=2;g.stroke();
-  const label=note(curN);
-  const ph=Math.round(fontSize*1.65),tw=Math.max(fontSize*2.7,g.measureText(label).width+fontSize*1.1);
-  const tx=clamp(pxNow,edge+tw/2+2,w-tw/2-2),ty=py<topPad+ph+8?py+ph*.95:py-ph*.95;
-  g.beginPath();if(g.roundRect)g.roundRect(tx-tw/2,ty-ph/2,tw,ph,ph/2);else g.rect(tx-tw/2,ty-ph/2,tw,ph);
-  g.fillStyle=accent;g.fill();g.fillStyle='#ffffff';g.fillText(label,tx,ty+.5);
+ return {base,X,Y,step,labels};
+}
+function paintMeterPitch(g,w,h,grid,pos,pitch){
+ const {base,X,Y,step,labels}=grid;
+ const x=X(pos),n=Math.round(pitch),accent='#ff2d55';
+ g.clearRect(0,0,w,h);g.drawImage(base,0,0,w,h);
+ g.font='600 10px sans-serif';g.textAlign='center';g.textBaseline='middle';
+ const pill=(label,cx,cy,active)=>{
+  g.beginPath();
+  if(g.roundRect)g.roundRect(cx-15,cy-8,30,16,active?8:5);
+  else g.rect(cx-15,cy-8,30,16);
+  g.fillStyle=active?accent:'#ffffff';g.fill();
+  g.fillStyle=active?'#fff':accent;g.fillText(label,cx,cy+.5);
+ };
+ const py=Y(pitch),tx=clamp(x,meterLeft+15,w-16),ty=py<43?py+17:py-17;
+ if(pitch){
+  g.fillStyle='#ff2d551c';g.fillRect(meterLeft,Y(n)-step/2,w-meterLeft,step);
+  g.fillStyle='#fafbfd';g.fillRect(19,Y(n)-6,21,12);
+  g.fillStyle=accent;g.fillRect(0,Y(n)-step/2,19,Math.max(1,step-.5));g.fillText(note(n),30,Y(n));
+ }
+ g.fillStyle='#111318';g.fillRect(x,16,1.5,h-28);
+ for(const p of labels){
+  if(pitch&&Math.abs(tx-p.x)<33&&(Math.abs(ty-p.y)<18||Math.abs(py-p.y)<15))continue;
+  pill(p.text,p.x,p.y,false);
+ }
+ if(pitch){
+  g.beginPath();g.arc(x,py,5,0,7);g.fillStyle=accent;g.fill();
+  g.strokeStyle='#fff';g.lineWidth=2;g.stroke();pill(note(n),tx,ty,true);
  }
 }
 function drawMeterReplay(pos=meterPos){
- const cv=$('mrChart');if(!cv||!lastMeter)return;
- const w=cv.clientWidth||300,h=cv.clientHeight||158;
+ const cv=$('mrChart');
+ if(!$('sheet').open||!cv||!lastMeter?.bounds)return;
+ const w=cv.clientWidth,h=cv.clientHeight;
+ if(w<=meterLeft+meterRight||h<48)return;
  const dpr=Math.min(devicePixelRatio||1,2.5);
- if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);}
- const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
- paintMeterPitch(g,w,h,lastMeter.frames,lastMeter.duration,pos,lastMeter.segs,lastMeter.bounds);
- const cur=meterFrameAt(pos),y=cur?.y||0,n=y?Math.round(y):0;
+ if(!cv.grid||cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){
+  cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);
+  cv.grid=meterGrid(w,h,dpr,lastMeter);
+ }
+ const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);
+ const y=meterFrameAt(pos)?.y||0,n=Math.round(y);
+ paintMeterPitch(g,w,h,cv.grid,pos,y);
  ui('mrNote',note(n));
  ui('mrFreq',y?(440*2**((y-69)/12)).toFixed(1)+' Hz':'— Hz');
  ui('mrCents',y?((y>=n?'+':'')+Math.round((y-n)*100)+' ct'):'— ct');
  const bar=$('meterProg')?.firstChild;if(bar)bar.style.transform=`scaleX(${(clamp(pos,0,lastMeter.duration)/Math.max(.01,lastMeter.duration)).toFixed(3)})`;
- const tm=$('meterPlayTime');if(tm)tm.textContent=`${clamp(pos,0,lastMeter.duration).toFixed(1)} / ${lastMeter.duration.toFixed(1)} s`;
+ const tm=$('meterPlayTime');if(tm)ui('meterPlayTime',`${clamp(pos,0,lastMeter.duration).toFixed(1)} / ${lastMeter.duration.toFixed(1)} s`);
 }
 function stopMeterPlay(resetPos=true){
  cancelAnimationFrame(meterPlayRaf);meterPlayRaf=0;
- if(meterSrc){const s=meterSrc;meterSrc=null;try{s.onended=null;s.stop()}catch{}}
+ if(meterSrc){const s=meterSrc;meterSrc=null;try{s.onended=null;s.stop();s.disconnect()}catch{}}
  if(resetPos)meterPos=0;
- const btn=$('meterPlayBtn');if(btn)btn.textContent='播放刚刚这段';
+ const btn=$('meterPlayBtn');if(btn)btn.textContent=meterPos>0?'继续播放':'播放刚刚这段';
  if(lastMeter&&$('mrChart'))drawMeterReplay(meterPos);
 }
 function startMeterPlayAt(startAt=0){
@@ -652,13 +757,16 @@ function startMeterPlayAt(startAt=0){
  stopMeterPlay(false);
  send('pause');
  ctx??=new AudioContext();ctx.resume();
- const bufAudio=ctx.createBuffer(1,lastMeter.samples,16000);
- bufAudio.copyToChannel(meterFloatSamples(),0);
+ if(!lastMeter.audio){
+  const buffer=ctx.createBuffer(1,lastMeter.samples,16000);
+  fillMeterAudio(buffer.getChannelData(0));
+  lastMeter.audio=buffer;
+ }
  const src=ctx.createBufferSource();
- src.buffer=bufAudio;src.connect(ctx.destination);
+ src.buffer=lastMeter.audio;src.connect(ctx.destination);
  meterPos=clamp(startAt,0,Math.max(0,lastMeter.duration-.02));
  meterSrc=src;meterPlayAt=ctx.currentTime-meterPos;
- const btn=$('meterPlayBtn');if(btn)btn.textContent='停止播放';
+ const btn=$('meterPlayBtn');if(btn)btn.textContent='暂停播放';
  const dur=lastMeter.duration;
  const tick=()=>{
   if(meterSrc!==src)return;
@@ -673,6 +781,16 @@ function startMeterPlayAt(startAt=0){
 function toggleMeterPlay(){
  if(meterSrc)return stopMeterPlay(false);
  startMeterPlayAt(meterPos>=lastMeter.duration-.05?0:meterPos);
+}
+async function meterFile(take,video){
+ // These Android ABIs use little-endian PCM16. Keep the original bytes for
+ // both exports instead of round-tripping them through a full Float32 copy.
+ const pcm=new Blob(take.chunks);
+ if(video)return pcm;
+ const header=new DataView(await Music.wave(new Float32Array(0),16000).arrayBuffer());
+ header.setUint32(4,pcm.size+36,true);
+ header.setUint32(40,pcm.size,true);
+ return new Blob([header.buffer,pcm],{type:'audio/wav'});
 }
 function meterStamp(){
  const d=new Date(),p=n=>String(n).padStart(2,'0');
@@ -710,7 +828,8 @@ async function exportMeter(video){
  let started=false;
  try{
   // Transfer the original mono PCM once. Video rendering never plays or re-records it.
-  const blob=video?new Blob(take.chunks):Music.wave(meterFloatSamples(),16000);
+  const blob=await meterFile(take,video);
+  if(task.cancelled)throw Error('已取消');
   const name=`Phonalyze-测音-${meterStamp()}.${video?'mp4':'wav'}`;
   started=Phone.saveBegin(name,video?'video/mp4':'audio/wav');
   if(!started)throw Error('无法准备导出文件');
@@ -764,35 +883,47 @@ function meterReplayPanel(){
  const cv=$('mrChart');
  if(cv){
   const seekAt=e=>{
-   if(meterExport)return;
-   const r=cv.getBoundingClientRect(),edge=38;
-   const frac=clamp((e.clientX-r.left-edge)/Math.max(1,r.width-edge-10),0,1);
-   const target=frac*lastMeter.duration;
-   if(meterSrc)startMeterPlayAt(target);else{meterPos=target;drawMeterReplay(target);}
+   const r=cv.getBoundingClientRect();
+   const frac=clamp((e.clientX-r.left-meterLeft)/Math.max(1,r.width-meterLeft-meterRight),0,1);
+   meterPos=frac*lastMeter.duration;drawMeterReplay();
   };
-  let down=false;
-  cv.onpointerdown=e=>{down=true;try{cv.setPointerCapture(e.pointerId)}catch{};seekAt(e)};
-  cv.onpointermove=e=>{if(down)seekAt(e)};
-  cv.onpointerup=cv.onpointercancel=()=>{down=false};
+  let pointer=null,resume=false;
+  cv.onpointerdown=e=>{
+   if(meterExport||pointer!==null)return;
+   pointer=e.pointerId;resume=!!meterSrc;
+   if(resume)stopMeterPlay(false);
+   try{cv.setPointerCapture(pointer)}catch{}
+   seekAt(e);
+  };
+  cv.onpointermove=e=>{if(e.pointerId===pointer)seekAt(e)};
+  cv.onpointerup=cv.onpointercancel=cv.onlostpointercapture=e=>{
+   if(pointer!==e.pointerId)return;
+   pointer=null;
+   if(e.type==='pointerup')seekAt(e);
+   if(resume&&$('sheet').open&&!document.hidden)startMeterPlayAt(meterPos);
+  };
  }
  requestAnimationFrame(()=>drawMeterReplay(0));
 }
-$('sheet').addEventListener('close',()=>{cancelMeterVideo();stopMeterPlay(true)});
+$('sheet').addEventListener('close',()=>{if(!$('sheet').open){silenceTones();cancelMeterVideo();stopMeterPlay(true);if(lastMeter)lastMeter.audio=null}});
 function startMic(kind){
- if(!$("busy").hidden)return toast("请先完成分析");
  if(mic){stopMic();return}
- cancelMeterVideo();stopMeterPlay(true);closeSheet();go(0);send('pause');mic=kind;live=[];buf.fill(0);
+ if(!track||!$("busy").hidden)return toast("请先完成分析");
+ session++;resetClock();run=false;
+ silenceTones();cancelMeterVideo();stopMeterPlay(true);closeSheet();go(0);send('pause');mic=kind;micOrigin=kind==='take'?t:0;live=[];buf.fill(0);
  if(kind==='meter'){meterChunks=[];meterSamples=0;}
  resetLiveFilter();detector=PitchEngine.createDetector(16000);requestMic();
 }
-function requestMic(){send('mic',mic==='take'?{song:song.id,start:Math.round(t*1000)}:{})}
+function requestMic(){
+ send('mic',mic==='take'?{song:song.id,start:Math.round(micOrigin*1000),end:Math.round((until||track.duration)*1000)}:{});
+}
 function permission(ok){if(ok&&mic)requestMic();else{micEnd();toast('请在设置中允许麦克风权限')}}
 function micReady(){
  resetLiveFilter();
  document.body.classList.add('is-live');
  toggleMicBar(true);
  updatePlay();ui('measure','结束');addons.forEach(x=>x.ready?.(mic));
- if(mic!=='take'&&!liveRaf)liveRaf=requestAnimationFrame(tickLive);
+ if(!liveRaf)liveRaf=requestAnimationFrame(tickLive);
 }
 function sample(raw){
  if(!mic)return;
@@ -831,11 +962,16 @@ function sample(raw){
  }else{
   f={hz:0,confidence:0,y:filterLivePitch(0,0)};
  }
- f.time=(live.at(-1)?.time??(mic==='take'?t:0))+len/16000;
+ if(f.y){
+  liveLow=Math.min(liveLow,Math.round(f.y));
+  liveHigh=Math.max(liveHigh,Math.round(f.y));
+ }
+ f.duration=len/16000;
+ f.time=(live.at(-1)?.time??micOrigin)+f.duration;
  lastMicAt=performance.now();lastMicTime=f.time;
  live.push(f);if(live.length>liveHistoryLimit)live.shift();
  addons.forEach(x=>x.sample?.(f));
- if(!raf&&!liveRaf)draw();
+ if(!liveRaf&&!document.hidden&&!page)liveRaf=requestAnimationFrame(tickLive);
 }
 function stopMic(){if(mic)send('stop')}
 function micEnd(){

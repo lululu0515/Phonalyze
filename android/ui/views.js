@@ -59,7 +59,7 @@ function libraryPage(){
 }
 function miniStatus(position=t){
  if(page!==1)return;
- ui('miniStatus',(run?'播放中':'当前歌曲')+' · '+time(position)+' / '+time(track?.duration||0));
+ ui('miniStatus',(run?'播放中':'当前歌曲')+' · '+time(position)+' / '+time(timelineDuration()));
 }
 function favorite(id){
  const key='star:'+id;
