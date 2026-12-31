@@ -477,20 +477,53 @@ main {
   font-variant-numeric: tabular-nums;
 }
 #meterProg {
-  height: 5px;
-  border-radius: 999px;
-  margin: 10px 0 6px;
-  overflow: hidden;
-  background: rgba(17, 19, 24, 0.10);
+  --played: 0%; --start: 0%; --span: 100%;
+  height: 32px; position: relative; margin: 3px 0 0;
+}
+#meterProg > div {
+  position: absolute; left: 6px; right: 6px; top: 13px; height: 6px;
+  border-radius: 10px; background: #d2d8e3;
+}
+#meterProg > div::before, #meterProg > div::after {
+  content: ""; position: absolute; inset: 0 auto 0 0;
+  border-radius: inherit; width: var(--played); background: var(--accent);
+}
+#meterProg > div::after {
+  width: var(--span); left: var(--start); height: 14px; top: -4px; min-width: 2px;
+  border-radius: 6px; background: #fd285321; box-shadow: inset 0 0 0 1px #f5295270;
 }
 #meterProg i {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: 999px;
-  transform-origin: left center;
-  transform: scaleX(0);
-  background: var(--accent);
+  position: absolute; z-index: 1; top: -4px; left: var(--played);
+  width: 14px; height: 14px; border-radius: 50%;
+  transform: translateX(-50%); background: var(--accent);
+  box-shadow: 0 0 0 1.5px white, 0 1px 5px #72162d55;
+}
+#mrSeek {
+  position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2;
+  opacity: 0; cursor: pointer; touch-action: none;
+  appearance: none; padding: 0; border: 0; margin: 0;
+}
+/* A 12px thumb aligns its travel with the visible track inset of 6px. */
+#mrSeek::-webkit-slider-thumb { appearance: none; width: 12px; height: 26px; }
+#meterProg:has(#mrSeek:focus-visible) { outline: 1px solid #f5295238; border-radius: 10px; }
+.mr-tools, .mr-zoom { display: flex; align-items: center; }
+.mr-tools { justify-content: space-between; min-height: 40px; }
+#meterPlayTime { color: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mr-zoom {
+  padding: 0 2px; border-radius: 21px; background: #20283c0a; border: 1px solid var(--line);
+}
+#options .mr-zoom button {
+  display: grid; place-items: center; min-height: 36px; height: 36px;
+  width: 38px; padding: 0; border-radius: 19px; color: var(--accent);
+  font-size: 19px; line-height: 1; background: transparent; box-shadow: none;
+}
+#options .mr-zoom button:active { background: #ff2d5514; }
+#options .mr-zoom button:disabled { opacity: .28; }
+#options #mrSpan {
+  width: 48px; font: 600 12px system-ui; color: var(--ink);
+  border-radius: 0;
+  background: linear-gradient(var(--line),var(--line)) left center/1px 20px no-repeat,
+              linear-gradient(var(--line),var(--line)) right center/1px 20px no-repeat;
 }
 .mr-card {
   padding: 12px !important;
@@ -529,7 +562,7 @@ main {
   position: static !important;
   display: block;
   width: 100%;
-  height: 164px;
+  height: clamp(152px, 25vh, 240px);
   border-radius: 12px;
   background: #fafbfd;
   border: 0.5px solid var(--line);
@@ -571,8 +604,13 @@ main {
 #mrStatus { margin: 10px 0 0; text-align: center; }
 .mr-controls { min-width: 0; }
 .mr-controls .actions button { padding-inline: 5px; }
-@media (max-height: 680px) {
-  #mrChart { height: clamp(94px, 100vh - 510px, 164px); }
+@media (max-height: 705px) {
+  #sheet.meter-replay[open] { max-height: 96vh; }
+  #sheet.meter-replay .sheet-head { padding-block: 12px 2px; }
+  #sheet.meter-replay #options { padding-bottom: 12px; }
+  #sheet.meter-replay .mr-card { margin-top: 3px !important; padding-block: 8px !important; }
+  #sheet.meter-replay #mrStatus { margin-top: 6px; padding: 0 3px; }
+  #mrChart { height: clamp(104px, 96vh - 434px, 180px); }
 }
 @media (min-width: 552px) and (max-height: 520px) {
   #sheet.meter-replay[open] { width: min(96vw, 920px); max-height: 96vh; }
@@ -585,11 +623,17 @@ main {
   }
   #sheet.meter-replay .mr-card { min-width: 0; margin: 0 !important; }
   .mr-saves button { font-size: 12px; gap: 3px; }
-  #mrChart { height: clamp(82px, 96vh - 215px, 212px); }
+  #mrChart { height: clamp(84px, 96vh - 206px, 212px); }
   #mrStatus { padding-inline: 0; }
+  .mr-card #meterProg { margin: 0; height: 26px; }
+  .mr-card #meterProg > div { top: 10px; }
+  #sheet.meter-replay .mr-head { margin: 0 0 5px !important; }
 }
 @media (max-width: 330px), (min-width: 552px) and (max-width: 640px) and (max-height: 520px) {
   .mr-saves button { font-size: 12px; gap: 3px; }
+  #meterPlayTime { font-size: 11px; }
+  #options .mr-zoom button { width: 34px; }
+  #options #mrSpan { width: 41px; }
   .mr-meta { max-width: 43%; white-space: normal; text-align: right; }
 }
 .review-legend { display: flex; gap: 18px; font-size: 13px; }

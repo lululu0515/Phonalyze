@@ -171,6 +171,8 @@ with sync_playwright() as pw:
     page.wait_for_function("()=>meterExport?.sent")
     assert js("saved.mime==='video/mp4'&&saved.name.endsWith('.mp4')&&saved.bytes===1802*1280")
     assert js("saved.trace.frames.length===1802&&saved.trace.range==='A3'&&Math.abs(saved.trace.frames.at(-1)[0]-72.08)<.001")
+    # One sustained note across many video pages should be visible on all of them.
+    assert js("saved.trace.pages.length>10&&saved.trace.pages.every(row=>row[4].length===1&&row[4][0][2]==='A3')")
     js("meterSaveProgress(45);background()")
     assert '45%' in page.locator('#mrSaveVid').inner_text()
     assert page.locator('#mrSaveWav').is_disabled() and not js('saved.cancelled')
@@ -191,6 +193,42 @@ with sync_playwright() as pw:
     page.wait_for_function("()=>track&&lines.length>0",timeout=5500)
     failures=js(Path(__file__).with_name("flows.js").read_text(encoding="utf-8"))
     assert not failures,failures
+    page.set_viewport_size({'width':360,'height':760})
+    js(Path(__file__).with_name("meter-chart.js").read_text(encoding="utf-8"))
+    page.locator('#mrIn').tap()
+    assert js("$('mrChart').grid.span===1&&$('mrIn').disabled")
+    page.locator('#mrOut').tap()
+    page.locator('#mrOut').tap()
+    assert js("$('mrChart').grid.span===4")
+    page.locator('#mrSpan').tap()
+    assert js("$('mrChart').grid.span===2")
+    # The global bar travels on a full-length time scale even when zoomed.
+    bar=page.locator('#meterProg > div').bounding_box()
+    page.mouse.move(bar['x']+bar['width']*.15,bar['y']+3)
+    page.mouse.down()
+    page.mouse.move(bar['x']+bar['width']*.8,bar['y']+3,steps=10)
+    page.mouse.up()
+    assert js("Math.abs(meterPos-76)<.25&&!meterSrc"),js('meterPos')
+    page.locator('#mrSeek').press('ArrowRight')
+    assert js('meterPos>76&&!meterSrc')
+    # Local scrubbing holds the visual time scale until release and then resumes.
+    page.locator('#meterPlayBtn').tap()
+    page.wait_for_function("()=>meterSrc&&meterPos>77")
+    rect=js("""()=>{const cv=$('mrChart'),b=cv.getBoundingClientRect();
+        return [b.left+cv.clientLeft+MeterChart.left,b.top+60,cv.grid.width]}""")
+    x,y,width=rect
+    page.mouse.move(x+.45*width,y)
+    page.mouse.down()
+    start=js("$('mrChart').grid.start")
+    page.mouse.move(x+.8*width,y,steps=12)
+    assert js("!meterSrc&&$('mrChart').hold===$('mrChart').grid.start")
+    assert abs(js('meterPos')-start-1.6)<.03
+    page.mouse.up()
+    assert js("!!meterSrc&&$('mrChart').hold==null")
+    page.touchscreen.tap(bar['x']+bar['width']*.25,bar['y']+3)
+    assert js("!!meterSrc&&Math.abs(meterPos-23.75)<.6"),js('meterPos')
+    js("closeSheet()")
+    page.wait_for_function('()=>!meterSrc&&!activeMeter')
     assert not errors,errors
     browser.close()
-print('Mobile UI, practice scoring, 6 layouts, meter library, export and repository actions passed')
+print('Mobile UI, practice scoring, 6 layouts, meter library, dense pitch layout, zoom, scrubbing, video pages, export and repository actions passed')

@@ -696,7 +696,7 @@ function meterBounds(frames){
 }
 function meterSegments(frames){
  const segs=[];let seg=null;
- const flush=()=>{if(seg&&seg.end-seg.start>=.12)segs.push(seg)};
+ const flush=()=>{if(seg&&seg.end-seg.start>=.12-1e-6)segs.push(seg)};
  for(const f of frames){
   if(!f.y){flush();seg=null;continue}
   const n=Math.round(f.y);
@@ -707,94 +707,78 @@ function meterSegments(frames){
  flush();
  return segs;
 }
-const meterLeft=40,meterRight=18;
-function meterGrid(w,h,dpr,take){
- const [lo,hi]=take.bounds,top=18,bottom=h-12,step=(bottom-top)/(hi-lo+1);
- const width=w-meterLeft-meterRight,scale=width/take.duration;
- const X=t=>meterLeft+t*scale,Y=n=>top+(hi-n+.5)*step;
- const base=document.createElement('canvas');
- base.width=Math.round(w*dpr);base.height=Math.round(h*dpr);
- const g=base.getContext('2d');
- g.scale(dpr,dpr);g.font='600 10px sans-serif';g.textAlign='center';g.textBaseline='middle';
- for(let n=lo;n<=hi;n++){
-  const y=Y(n),black=[1,3,6,8,10].includes(n%12);
-  g.fillStyle=black?'#232730':'#e3e7ee';
-  g.fillRect(0,y-step/2,black?13:20,Math.max(1,step-.6));
-  if(black){g.fillStyle='#1113180d';g.fillRect(meterLeft,y-step/2,w-meterLeft,step)}
-  if(n%12===0){g.fillStyle='#5c6370';g.fillText(note(n),30,y)}
- }
- const tick=[.2,.5,1,2,5,10,15,20,30,60,120,180,300,600].find(dt=>dt*scale>=38)||600;
- for(let i=0;i*tick<=take.duration+1e-9;i++){
-  const sec=i*tick,x=X(sec);
-  g.fillStyle='#5c6370';g.fillText(take.duration>=60?time(sec):+sec.toFixed(1)+'s',x,9);
-  g.fillStyle='#11131814';g.fillRect(x,top,1,bottom-top);
- }
- // Cache the full path and label placement. Playback only updates the cursor
- // and visible labels, even on a ten-minute recording.
- g.strokeStyle='#ff2d55';g.lineWidth=2.4;g.lineCap=g.lineJoin='round';
- g.beginPath();let prev=null;
- for(const f of take.frames){
-  if(f.y){
-   if(prev?.y&&f.time-prev.time<.12&&Math.abs(f.y-prev.y)<2.6)g.lineTo(X(f.time),Y(f.y));
-   else g.moveTo(X(f.time),Y(f.y));
-  }
-  prev=f;
- }
- g.stroke();
- const labels=[];
- for(const seg of take.segs){
-  const x=clamp(X((seg.start+seg.end)/2),meterLeft+15,w-16);
-  const y=Math.max(top+9,Y(seg.y)-Math.max(11,step*.7));
-  if(!labels.some(p=>Math.abs(p.x-x)<33&&Math.abs(p.y-y)<17))labels.push({x,y,text:note(seg.n)});
- }
- return {base,X,Y,step,labels};
-}
-function paintMeterPitch(g,w,h,grid,pos,pitch){
- const {base,X,Y,step,labels}=grid;
- const x=X(pos),n=Math.round(pitch),accent='#ff2d55';
- g.clearRect(0,0,w,h);g.drawImage(base,0,0,w,h);
- g.font='600 10px sans-serif';g.textAlign='center';g.textBaseline='middle';
- const pill=(label,cx,cy,active)=>{
-  g.beginPath();
-  if(g.roundRect)g.roundRect(cx-15,cy-8,30,16,active?8:5);
-  else g.rect(cx-15,cy-8,30,16);
-  g.fillStyle=active?accent:'#ffffff';g.fill();
-  g.fillStyle=active?'#fff':accent;g.fillText(label,cx,cy+.5);
- };
- const py=Y(pitch),tx=clamp(x,meterLeft+15,w-16),ty=py<43?py+17:py-17;
- if(pitch){
-  g.fillStyle='#ff2d551c';g.fillRect(meterLeft,Y(n)-step/2,w-meterLeft,step);
-  g.fillStyle='#fafbfd';g.fillRect(19,Y(n)-6,21,12);
-  g.fillStyle=accent;g.fillRect(0,Y(n)-step/2,19,Math.max(1,step-.5));g.fillText(note(n),30,Y(n));
- }
- g.fillStyle='#111318';g.fillRect(x,16,1.5,h-28);
- for(const p of labels){
-  if(pitch&&Math.abs(tx-p.x)<33&&(Math.abs(ty-p.y)<18||Math.abs(py-p.y)<15))continue;
-  pill(p.text,p.x,p.y,false);
- }
- if(pitch){
-  g.beginPath();g.arc(x,py,5,0,7);g.fillStyle=accent;g.fill();
-  g.strokeStyle='#fff';g.lineWidth=2;g.stroke();pill(note(n),tx,ty,true);
- }
-}
 function drawMeterReplay(pos=meterPos){
  const cv=$('mrChart');
  if(!$('sheet').open||!cv||!activeMeter?.bounds)return;
- const w=cv.clientWidth,h=cv.clientHeight;
- if(w<=meterLeft+meterRight||h<48)return;
- const dpr=Math.min(devicePixelRatio||1,2.5);
- if(!cv.grid||cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){
-  cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);
-  cv.grid=meterGrid(w,h,dpr,activeMeter);
- }
- const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);
- const y=meterFrameAt(pos)?.y||0,n=Math.round(y);
- paintMeterPitch(g,w,h,cv.grid,pos,y);
+ const y=meterFrameAt(pos)?.y||0;
+ const grid=MeterChart.draw(cv,activeMeter,pos,y);
+ if(!grid)return;
+ const n=Math.round(y);
  ui('mrNote',note(n));
  ui('mrFreq',y?(440*2**((y-69)/12)).toFixed(1)+' Hz':'— Hz');
  ui('mrCents',y?((y>=n?'+':'')+Math.round((y-n)*100)+' ct'):'— ct');
- const bar=$('meterProg')?.firstChild;if(bar)bar.style.transform=`scaleX(${(clamp(pos,0,activeMeter.duration)/Math.max(.01,activeMeter.duration)).toFixed(3)})`;
- const tm=$('meterPlayTime');if(tm)ui('meterPlayTime',`${clamp(pos,0,activeMeter.duration).toFixed(1)} / ${activeMeter.duration.toFixed(1)} s`);
+ const duration=activeMeter.duration,bar=$('meterProg');
+ const current=clamp(pos,0,duration);
+ bar.style.setProperty('--played',100*current/duration+'%');
+ bar.style.setProperty('--start',100*grid.start/duration+'%');
+ bar.style.setProperty('--span',100*grid.span/duration+'%');
+ $('mrSeek').value=current;
+ ui('meterPlayTime',duration>=60?time(current)+' / '+time(duration):current.toFixed(1)+' / '+duration.toFixed(1)+' s');
+ ui('mrSpan',grid.span>=duration?'全段':+grid.span.toFixed(1)+' 秒');
+ $('mrOut').disabled=!!meterExport||grid.span>=MeterChart.maxSpan(activeMeter)-.001;
+ $('mrIn').disabled=!!meterExport||grid.span<=MeterChart.minSpan(activeMeter)+.001;
+}
+function bindMeterReplay(){
+ const cv=$('mrChart'),bar=$('mrSeek'),take=activeMeter;
+ bar.max=take.duration;
+ const zoom=factor=>{
+  if(!cv.grid||meterExport||cv.hold!=null)return;
+  cv.span=factor?clamp(cv.grid.span*factor,MeterChart.minSpan(take),MeterChart.maxSpan(take)):0;
+  drawMeterReplay();
+ };
+ $('mrOut').onclick=()=>zoom(2);
+ $('mrIn').onclick=()=>zoom(.5);
+ $('mrSpan').onclick=()=>zoom(0);
+ let pointer=null,resume=false;
+ function begin(event){
+  if(meterExport||pointer!==null||!cv.grid)return false;
+  pointer=event.pointerId;resume=!!meterSrc;
+  if(resume)stopMeterPlay(false);
+  try{event.currentTarget.setPointerCapture(pointer)}catch{}
+  return true;
+ }
+ function moveTo(value){
+  meterPos=clamp(value,0,take.duration);
+  drawMeterReplay();
+ }
+ // Freeze the time-to-pixel mapping for the duration of a finger drag.
+ function localSeek(e){
+  const box=cv.getBoundingClientRect();
+  const fraction=clamp((e.clientX-box.left-cv.clientLeft-MeterChart.left)/cv.grid.width,0,1);
+  moveTo(cv.hold+fraction*cv.grid.span);
+ }
+ cv.onpointerdown=e=>{if(begin(e)){cv.hold=cv.grid.start;localSeek(e)}};
+ cv.onpointermove=e=>{if(e.pointerId===pointer)localSeek(e)};
+ bar.onpointerdown=begin;
+ bar.oninput=()=>{
+  const playing=!!meterSrc;
+  const target=+bar.value;
+  if(playing)stopMeterPlay(false);
+  moveTo(target);
+  if(playing)startMeterPlayAt(meterPos);
+ };
+ for(const el of [bar,cv]){
+  el.onpointerup=el.onpointercancel=el.onlostpointercapture=e=>{
+   if(e.pointerId!==pointer)return;
+   if(e.type==='pointerup'&&el===cv)localSeek(e);
+   pointer=null;cv.hold=null;
+   if(take!==activeMeter||!$('sheet').open)return;
+   drawMeterReplay();
+   if(resume&&!document.hidden&&meterPos<take.duration-.01)startMeterPlayAt(meterPos);
+   else stopMeterPlay(false);
+  };
+ }
+ requestAnimationFrame(()=>{if($('mrChart')===cv)drawMeterReplay()});
 }
 function stopMeterPlay(resetPos=true){
  cancelAnimationFrame(meterPlayRaf);meterPlayRaf=0;
@@ -850,7 +834,9 @@ function meterStamp(){
 function meterSaveUI(){
  const task=meterExport,vid=$('mrSaveVid');
  if(!vid||!activeMeter)return;
- for(const id of ['mrLocal','mrSaveWav','mrAgain','meterPlayBtn','mrManage'])$(id).disabled=!!task;
+ for(const id of ['mrLocal','mrSaveWav','mrAgain','meterPlayBtn','mrManage','mrSeek','mrSpan'])$(id).disabled=!!task;
+ if(task){$('mrOut').disabled=true;$('mrIn').disabled=true}
+ else if($('mrChart')?.grid)drawMeterReplay();
  const saved=!!activeMeter.id;
  $('mrManage').hidden=!saved;
  $('mrLocal').innerHTML=task?.local?'正在保存…':saved?iconFor('folder')+'查看我的录音':iconFor('mic')+'保存到我的录音';
@@ -909,8 +895,7 @@ async function saveReplay(target){
   const trace=local||video?JSON.stringify({
    at:take.at,range:meterRangeText(take.frames),
    frames:take.frames.map(f=>[f.time,f.y||0]),
-   bounds:video?take.bounds:undefined,
-   segments:video?take.segs.map(s=>[(s.start+s.end)/2,s.y,note(s.n)]):undefined
+   pages:video?MeterChart.videoPages(take):undefined
   }):'';
   task.sent=true;
   Phone.saveFinish(trace);
@@ -931,17 +916,24 @@ function meterReplayPanel(recording=lastMeter){
  if(!activeMeter.segs)activeMeter.segs=meterSegments(activeMeter.frames);
  if(!activeMeter.bounds)activeMeter.bounds=meterBounds(activeMeter.frames);
  meterPos=0;
- const dur=activeMeter.duration.toFixed(1);
+ const dur=activeMeter.duration>=60?time(activeMeter.duration):activeMeter.duration.toFixed(1)+' s';
  panel(activeMeter.name&&activeMeter.name!=='测音录音'?activeMeter.name:'测音回放',
   `<article class="mr-card">
    <div class="row mr-head">
     <strong id="mrNote">—</strong>
     <div class="grow"><div id="mrFreq">— Hz</div><small id="mrCents">— ct</small></div>
-    <small class="mr-meta">${dur} s · ${meterRangeText(activeMeter.frames)}</small>
+    <small class="mr-meta">${dur} · ${meterRangeText(activeMeter.frames)}</small>
    </div>
    <canvas id="mrChart" aria-label="测音回放音高轨迹"></canvas>
-   <div id="meterProg"><i></i></div>
-   <div class="row"><small id="meterPlayTime" class="grow">0.0 / ${dur} s</small><small>点击轨迹可定位</small></div>
+   <div id="meterProg"><div><i></i></div><input id="mrSeek" aria-label="整段录音播放位置" type="range" min="0" step="any" value="0"></div>
+   <div class="mr-tools">
+    <small id="meterPlayTime">0.0 / ${dur}</small>
+    <div class="mr-zoom">
+     <button id="mrOut" aria-label="缩小音高轨迹">−</button>
+     <button id="mrSpan" aria-label="恢复自动缩放" title="恢复自动缩放">自动</button>
+     <button id="mrIn" aria-label="放大音高轨迹">＋</button>
+    </div>
+   </div>
   </article>
   <div class="mr-controls">
   <div class="row actions mr-btns">
@@ -959,30 +951,7 @@ function meterReplayPanel(recording=lastMeter){
   <p class="privacy" id="mrStatus" role="status"></p>
   </div>`);
  meterSaveUI();
- const cv=$('mrChart');
- if(cv){
-  const seekAt=e=>{
-   const r=cv.getBoundingClientRect();
-   const frac=clamp((e.clientX-r.left-meterLeft)/Math.max(1,r.width-meterLeft-meterRight),0,1);
-   meterPos=frac*activeMeter.duration;drawMeterReplay();
-  };
-  let pointer=null,resume=false;
-  cv.onpointerdown=e=>{
-   if(meterExport||pointer!==null)return;
-   pointer=e.pointerId;resume=!!meterSrc;
-   if(resume)stopMeterPlay(false);
-   try{cv.setPointerCapture(pointer)}catch{}
-   seekAt(e);
-  };
-  cv.onpointermove=e=>{if(e.pointerId===pointer)seekAt(e)};
-  cv.onpointerup=cv.onpointercancel=cv.onlostpointercapture=e=>{
-   if(pointer!==e.pointerId)return;
-   pointer=null;
-   if(e.type==='pointerup')seekAt(e);
-   if(resume&&$('sheet').open&&!document.hidden)startMeterPlayAt(meterPos);
-  };
- }
- requestAnimationFrame(()=>drawMeterReplay(0));
+ bindMeterReplay();
 }
 $('sheet').addEventListener('close',()=>{if(!$('sheet').open){silenceTones();cancelMeterVideo();releaseMeter()}});
 function startMic(kind){
