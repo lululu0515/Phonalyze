@@ -94,7 +94,7 @@ public class Main extends Activity {
                         InputStream data;
                         PendingLyrics lyrics=pendingLyrics;
                         if(lyrics!=null&&path.equals(lyrics.path))data=new FileInputStream(lyrics.file);
-                        else if(path.matches("(demo|[a-f0-9-]{36})/(pitch[.]json|tempo[.]bin|id3[.]bin|words[.]txt)")||
+                        else if(path.matches("(demo|[a-f0-9-]{36})/(pitch[.]json|tempo[.]bin|id3[.]bin|embedded[.]json|subtitles[.]lrc|words[.]txt)")||
                                 path.matches("[a-f0-9-]{36}/(meter[.]pcm|trace[.]json)"))
                             data=new FileInputStream(new File(getFilesDir(),path));
                         else if(path.matches("[a-zA-Z0-9.-]+"))data=getAssets().open(path);
@@ -376,7 +376,7 @@ public class Main extends Activity {
             if(Engine.stopped)throw new IOException("已取消");
             Files.move(lyrics.file.toPath(),new File(dir,"words.txt").toPath(),
                 java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            js("reloadLyrics("+JSONObject.quote(id)+")");
+            js("reloadLyrics("+JSONObject.quote(id)+",true)");
         }catch(CancellationException e){throw new IOException("已取消");}
         catch(TimeoutException e){throw new IOException("歌词校验超时，请重试");}
         finally{pendingLyrics=null;lyrics.file.delete();}

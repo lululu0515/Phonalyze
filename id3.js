@@ -42,7 +42,7 @@
       return new TextDecoder(charset).decode(raw).replace(/\0+$/,'');
     }
     const desc=field();
-    if(kind==='custom'&&!/^(?:unsync(?:hroni[sz]ed)?[ _-]?)?(?:lyrics?|uslt|lrc|歌词)(?:[:_-].*)?$/i.test(desc.trim()))return '';
+    if(kind==='custom'&&!/^(?:(?:un)?sync(?:ed|hroni[sz]ed)?[ _-]?)?(?:lyrics?|uslt|sylt|lrc|歌词|歌詞)(?:[:_-].*)?$/i.test(desc.trim()))return '';
     if(kind!=='sync')return field(true).replace(/\0/g,'\n').trim();
     if(![0,1].includes(b[5]) || !unit)return '';
     const rows=[];

@@ -1,4 +1,4 @@
-# Phonalyze for Android · 1.3.9 测试版
+# Phonalyze for Android · 1.3.10 测试版
 
 使用 Android 10 及以上的 arm64-v8a 手机或 x86_64 模拟器，建议保持 Android System WebView 更新。应用包名为 `app.phonalyze`。本分支保留桌面代码供安卓复用，移动端没有视频编辑器。
 
@@ -7,9 +7,17 @@
 1. 打开「分析」，播放示例器乐曲《暮色回声》。单指横拖曲线定位，双指调节时间跨度。点琴键试听，拖置信度按音符块过滤。点击「标注」在音名上方显示音符平均置信度，再次点击隐藏。标注密集时优先显示当前音符，可双指放大查看。通过 A·B 设定片段循环，倍速按钮可独立调速。
 2. 点「导入」选择歌曲或带音轨的视频，或从其他应用分享本地媒体。支持系统解码器能读出的音频，常见格式包括 MP3、AAC、M4A、FLAC、WAV 和 MP4。上限为 8 分钟、512 MB，需单声道或立体声，解码为 8–96 kHz 的 16 位 PCM。导入后保留本地单声道工作副本，导出 WAV 也采用此副本。右上角音域面板可以查看分布与调性变化。
 3. 「快速分离」在 CPU 上估计居中人声，清唱可以直接使用「干声分析」。有伴奏的歌曲建议试用 AI 分离，首次从「我的 → AI 人声分离」下载安装或导入本地模型。AI 使用 44.1 kHz，其他模式使用 22.05 kHz。建议留足空间和内存，长任务保持应用在前台。低内存设备可改用快速分离。取消任务可能要等当前推理片段结束。
-4. MP3 封面、内嵌歌词可自动读取。点歌词可导入 LRC、SRT 或文本。没有逐字时间时，逐字音高谱采用估时。分离、音域、音准、速度和调性分析结果仅供练习参考。
+4. 导入音视频时会自动读取内嵌歌词或可用的文字字幕轨，MP3 也会读取封面。点歌词可导入 LRC、SRT 或文本。没有逐字时间时，逐字音高谱采用估时。分离、音域、音准、速度和调性分析结果仅供练习参考。
 5. 在「练习」选择歌曲，戴耳机跟唱或导入演唱。结束后可以切换「自己」、对比参考轨迹、按句回放和导出录音。在复盘里校正录音偏移。外放被麦克风录入的声音无法仅靠静音原曲消除。
 6. 先测量稳定音域，再用适唱度面板推荐或试听移调。音域测试至少需要三个稳定音。用测音、节拍器、模唱、长音、音阶、滑音、音名和音程练习训练，在「我的」查看成长记录。命中率以可比较的有效音高为分母，允许 ±50 音分，需结合有效覆盖率阅读。
+
+## 自动读取歌词
+
+导入音视频后，点分析页下方的歌词条即可查看来源和时间轴。支持 MP3 的 USLT、SYLT 和自定义歌词标签，M4A / MP4 的常用歌词字段，FLAC、Ogg 和 Opus 的歌词注释。MP4 的定时文本和 MKV 的文字字幕也可以用作歌词。文件仍需能在设备上解码。
+
+- 优先使用有时间轴的歌词，其次是文字字幕。仅有纯文本时，应用按歌曲时长估算各行位置并标记「纯文本估时」。
+- 手动导入的歌词会优先显示。如果原文件也有歌词，可在「同步歌词」面板里切换，两份内容都会保留。
+- 直接压在画面上的文字和图片字幕无法通过标签读取。旧版只保留了解码后的音频和部分标签，如果旧曲目没有显示歌词，可重新导入原文件。
 
 ## 保存测音回放
 
@@ -51,12 +59,14 @@ python android/build.py
 adb install -r android/build/Phonalyze.apk
 node android/test/metrics.cjs
 node android/test/clock.cjs
+node --test tests/id3.test.cjs tests/lyrics.test.cjs
+cargo test --release --locked --manifest-path android/native/Cargo.toml
 python -m pip install playwright
 python -m playwright install chromium
 python android/test/ui.py
 ```
 
-UI 测试也可以指定 BROWSER_CHANNEL=msedge 使用已安装的 Edge。通过浏览器模拟原生接口，不代替真机解码、录音和蓝牙延迟验证。安装包使用 android/build/local.jks 本地测试签名，保留密钥以便后续覆盖安装。不要用这把测试密钥发布到应用商店。
+原生歌词测试在安装了 FFmpeg 的开发机上自动生成短音视频样本，手机运行时不需要 FFmpeg。UI 测试也可以指定 BROWSER_CHANNEL=msedge 使用已安装的 Edge。通过浏览器模拟原生接口，不代替真机解码、录音和蓝牙延迟验证。安装包使用 android/build/local.jks 本地测试签名，保留密钥以便后续覆盖安装。不要用这把测试密钥发布到应用商店。
 
 ## 版本
 
@@ -73,5 +83,6 @@ UI 测试也可以指定 BROWSER_CHANNEL=msedge 使用已安装的 Edge。通过
 - 1.3.7 修复测音回放保存视频，改用安卓系统编码器生成带录音的 MP4，支持显示进度与取消。修复长录音截断，并在「关于」增加项目仓库入口。
 - 1.3.8 修复跟唱在句末或失去播放焦点后仍录音、演唱对齐和进度条越界、无效歌词覆盖旧歌词、短暂出声被误判为全程有效等问题。优化启动和长录音拖动回放。
 - 1.3.9 支持将测音回放保存到「我的录音」，重启后可以重新查看轨迹、回放、改名、删除和导出。优化横屏和小屏回放布局。
+- 1.3.10 导入音视频时自动提取内嵌歌词和文字字幕，支持与手动歌词切换，修复纯文本估时集中在开头的问题。
 
-原创代码与示例器乐曲采用仓库的 [MIT 许可](../LICENSE)。另见 [ONNX Runtime 许可](https://github.com/microsoft/onnxruntime/blob/v1.22.0/LICENSE) 和 [第三方声明](https://github.com/microsoft/onnxruntime/blob/v1.22.0/ThirdPartyNotices.txt)。模型单独下载，使用与分发请遵循发布方的条款。
+原创代码与示例器乐曲采用仓库的 [MIT 许可](../LICENSE)。音频标签和 MKV 字幕解析使用 [Lofty](https://github.com/Serial-ATA/lofty-rs) 和 [matroska-demuxer](https://github.com/hasenbanck/matroska-demuxer)。另见 [ONNX Runtime 许可](https://github.com/microsoft/onnxruntime/blob/v1.22.0/LICENSE) 和 [第三方声明](https://github.com/microsoft/onnxruntime/blob/v1.22.0/ThirdPartyNotices.txt)。模型单独下载，使用与分发请遵循发布方的条款。

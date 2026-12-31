@@ -1,3 +1,4 @@
+mod embedded;
 #[path = "../../../src/chroma.rs"]
 mod chroma;
 #[path = "../../../src/mdx.rs"]
@@ -115,6 +116,7 @@ fn read_pcm(path: &Path, src: usize, ch: usize, rate: usize) -> Result<(Vec<f32>
     Ok((left, right))
 }
 fn process(dir: &Path, src: usize, ch: usize, mode: i32) -> Result<()> {
+    embedded::collect(dir, || STOP.load(Ordering::Relaxed));
     let rate = if mode == 2 { 44100 } else { 22050 };
     let (l, r) = read_pcm(&dir.join("data.pcm"), src, ch, rate as usize)?;
     let n = l.len();

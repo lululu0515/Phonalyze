@@ -14,6 +14,13 @@ test('plain USLT and FFmpeg custom lyrics',()=>{
   assert.equal(read(tag(plain)).embedded,'中文歌词');
   assert.equal(read(tag(frame('TXXX',join([3],'USLT\0一二三')))).embedded,'一二三');
 });
+test('custom synchronized and unsynced lyric keys ignore unrelated text',()=>{
+  for(const name of ['SYNCEDLYRICS','UNSYNCEDLYRICS','Synced Lyrics','Lyrics-eng','歌詞']){
+    const tagged=frame('TXXX',join([3],name+'\0[00:02.10]测音'));
+    assert.equal(read(tag(tagged)).embedded,'[00:02.10]测音');
+  }
+  assert.equal(read(tag(frame('TXXX',join([3],'LYRICIST\0填词人')))).embedded,'');
+});
 test('UTF16 USLT with blank description',()=>{
   const text='[00:04.00]月光';
   const f=frame('USLT',join([1],'chi',[255,254,0,0,255,254],Buffer.from(text,'utf16le')));

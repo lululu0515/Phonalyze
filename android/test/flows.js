@@ -33,6 +33,40 @@ async () => {
  }
  window.fetch=originalFetch;
 
+ // Plain text uses seconds in the Android UI and milliseconds in Ly.
+ const estimated=parseLyrics('一\n二\n三',7);
+ check(estimated.approx&&estimated.lines.map(x=>x.start).join()==='0,2333,4667','estimated lines collapsed at 0 s');
+ const originalBinary=binary,encode=s=>new TextEncoder().encode(s).buffer;
+ const captions='[00:00.350]字幕甲\n[00:01.600]\n[00:02.250]字幕乙\n[00:04.750]';
+ const files={'subtitles.lrc':encode(captions),'embedded.json':encode(JSON.stringify(['无时间戳']))};
+ binary=async(_,name)=>files[name]||null;
+ const withSubs={duration:7};await readEmbeddedLyrics('x',withSubs);
+ check(withSubs.embeddedLyrics?.source==='内嵌字幕'&&withSubs.embeddedLyrics.lines[0].end===1600,'subtitle timing or priority lost');
+ check(Ly.activeIndex(withSubs.embeddedLyrics.lines,1800)===-1,'subtitles remained during a gap');
+ files['embedded.json']=encode(JSON.stringify(['[ar:作者]','[00:01.50]嵌入甲\\n[00:04.00]嵌入乙']));
+ const tagged={duration:7};await readEmbeddedLyrics('x',tagged);
+ check(tagged.embeddedLyrics?.source==='内嵌歌词'&&tagged.embeddedLyrics.lines[1]?.start===4000,'timed tag did not win');
+ files['embedded.json']=encode('invalid');
+ const bad={duration:7};await readEmbeddedLyrics('x',bad);
+ check(bad.embeddedLyrics?.source==='内嵌字幕','damaged tag blocked subtitle fallback');
+ delete files['subtitles.lrc'];
+ const empty={duration:7};await readEmbeddedLyrics('x',empty);
+ check(!empty.embeddedLyrics,'unrelated metadata became lyrics');
+ const beforeLyrics=track.embeddedLyrics;
+ track.embeddedLyrics=tagged.embeddedLyrics;
+ files['words.txt']=encode('[00:00.01]手动歌词');
+ await reloadLyrics(song.id,true);
+ check(lines[0].text==='手动歌词','manual override was replaced');
+ toggleLyricsSource();await reloadLyrics();
+ check(lines[0].text==='嵌入甲'&&$('options').innerText.includes('使用导入歌词'),'embedded selection not retained');
+ await reloadLyrics(song.id,true);
+ check(lines[0].text==='手动歌词','a new manual import did not win');
+ files['words.txt']=encode('[ar:test]');
+ await reloadLyrics();
+ check(lines[0].text==='嵌入甲','empty manual file hid embedded lyrics');
+ binary=originalBinary;track.embeddedLyrics=beforeLyrics;
+ closeSheet();await reloadLyrics();
+
  const meta=(id,parent='')=>({id,name:id,mode:0,start:0,at:0,parent});
  const originalRead=readTrack;
  const fresh=()=>({duration:12,hop:.04,keys:[],frames:Array.from({length:300},(_,i)=>({time:i*.04,hz:220,confidence:1}))});

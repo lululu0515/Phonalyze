@@ -74,6 +74,7 @@ final class Engine {
         File pcm=new File(dir,"data.pcm");
         try(OutputStream out=new BufferedOutputStream(new FileOutputStream(pcm))){
             ex.setDataSource(source.getPath());
+            TimedLyrics.collect(ex,source,dir);
             for(int j=0;j<ex.getTrackCount();j++){
                 MediaFormat f=ex.getTrackFormat(j);
                 String mime=f.getString(MediaFormat.KEY_MIME);

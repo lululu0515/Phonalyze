@@ -14,6 +14,8 @@ rustfft = "6"
 rayon = "1"
 sha2 = "0.10"
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"] }
+lofty = { version = "0.26.0", default-features = false }
+matroska-demuxer = "0.8.3"
 
 [profile.release]
 codegen-units = 8

@@ -70,7 +70,12 @@ function working(on){
  if(on){update();job=setInterval(update,500)}
 }
 
-function imported(x){if(x.parent)addons.forEach(z=>z.imported?.(x));else choose(x.id)}
+async function imported(x){
+ if(x.parent){addons.forEach(z=>z.imported?.(x));return}
+ if(await choose(x.id)&&song.id===x.id&&track.embeddedLyrics){
+  toast('已读取'+track.lyricSource+' · '+lines.length+' 行'+(track.approx?' · 纯文本估时':''));
+ }
+}
 async function binary(id,file){const res=await fetch(id+'/'+file);return res.ok?res.arrayBuffer():null}
 async function readTrack(meta){
  if(meta.id==='demo'){
@@ -80,8 +85,7 @@ async function readTrack(meta){
  const d=await (await fetch(meta.id+'/pitch.json')).json();
  d.keys=Tonality.identify(d.chroma);delete d.chroma;
  const bytes=await binary(meta.id,'tempo.bin');d.bpm=bytes?detectTempo(new Float32Array(bytes),4410)?.bpm:null;
- const tag=await binary(meta.id,'id3.bin');
- if(tag){const info=readId3(tag);d.cover=info.cover;d.words=info.embedded}
+ if(!meta.parent)await readEmbeddedLyrics(meta.id,d);
  return d;
 }
 async function choose(id){
@@ -111,7 +115,7 @@ function parseLyrics(text,duration){
  if(!text?.trim()||/[\x00-\x08\x0b\x0e-\x1f]/.test(text))return {lines:[],approx:false};
  const parsed=Ly.parse(text);
  if(parsed.lines.length)return {lines:parsed.lines,approx:false};
- return {lines:Ly.parse(Ly.distribute(text,duration)).lines,approx:true};
+ return {lines:Ly.parse(Ly.distribute(text,duration*1000)).lines,approx:true};
 }
 async function checkLyrics(path){
  let ok=false;
@@ -121,8 +125,52 @@ async function checkLyrics(path){
  }catch{}
  finally{Phone.checkedLyrics(path,ok)}
 }
+// Prefer synchronized lyric tags over subtitles, and either over an
+// estimate from plain text. A broken optional source cannot hide the others.
+async function readEmbeddedLyrics(id,data){
+ const [id3,tags,captions]=await Promise.all(['id3.bin','embedded.json','subtitles.lrc']
+  .map(name=>binary(id,name).catch(()=>null)));
+ let rank=0;
+ const seen=new Set();
+ function consider(text,source){
+  if(typeof text!=='string'||text.length>2000000||seen.has(text))return;
+  seen.add(text);
+  try{
+   const parsed=parseLyrics(text.replace(/(?:\\r)?\\n/g,'\n'),data.duration);
+   if(!parsed.lines.some(row=>row.end>0&&row.start<data.duration*1000))return;
+   const priority=parsed.approx?1:source==='内嵌字幕'?2:3;
+   if(priority>rank){
+    data.embeddedLyrics={...parsed,source};rank=priority;
+   }
+  }catch{}
+ }
+ if(id3){
+  const info=readId3(id3);data.cover=info.cover;
+  consider(info.embedded,'内嵌歌词');
+ }
+ if(tags)try{
+  const list=JSON.parse(Ly.decode(tags));
+  if(Array.isArray(list))for(const text of list)consider(text,'内嵌歌词');
+ }catch{}
+ if(captions)try{
+  const text=Ly.decode(captions).replace(/\{\\[^}]{0,500}\}/g,'').replace(/<\/?(?:b|i|u|font|c|v|ruby|rt)\b[^>]{0,300}>/gi,'');
+  consider(text,'内嵌字幕');
+ }catch{}
+}
+function applyLyrics(){
+ const imported=track.manualLyrics,embedded=track.embeddedLyrics;
+ const current=imported&&(!embedded||!localStorage['embedded:'+song.id])?imported:embedded;
+ lines=current?.lines||[];track.approx=!!current?.approx;track.lyricSource=current?.source||'';
+ lesson=-1;draw();
+}
+function toggleLyricsSource(){
+ const key='embedded:'+song.id;
+ if(localStorage[key])delete localStorage[key];else localStorage[key]='1';
+ applyLyrics();lyricsPanel();
+}
 let lyricRequest=0;
-async function reloadLyrics(current=song.id){
+async function reloadLyrics(current=song.id,newFile=false){
+ if(newFile)delete localStorage['embedded:'+current];
  if(current!==song.id||!track)return;
  const request=++lyricRequest,source=track;
  let parsed;
@@ -131,14 +179,11 @@ async function reloadLyrics(current=song.id){
   if(raw)parsed=parseLyrics(Ly.decode(raw),source.duration);
  }catch{}
  if(request!==lyricRequest||source!==track)return;
- // Ignore unreadable overrides left by interrupted imports in earlier builds.
- if(!parsed?.lines.length){
-  try{parsed=parseLyrics(source.words||'',source.duration)}
-  catch{parsed={lines:[],approx:false};toast('歌词无法解析')}
+ source.manualLyrics=parsed?.lines.length?{...parsed,source:'导入歌词'}:null;
+ if(source.words&&!source.embeddedLyrics){
+  try{source.embeddedLyrics={...parseLyrics(source.words,source.duration),source:'示例歌词'}}catch{}
  }
- lines=parsed.lines;track.approx=parsed.approx;
- lesson=-1;
- draw();
+ applyLyrics();
 }
 function stems(){
  const data=song.mode?[['mix','原曲'],['voice',song.id==='demo'?'旋律':'人声'],['back','伴奏']]:[['mix','原曲']];
@@ -247,7 +292,10 @@ function speedPanel(){
 }
 function lyricsPanel(){
  const active=Ly.activeIndex(lines,t*1000,true);
- panel('同步歌词',choice('up','导入歌词',track.approx?'当前为纯文本估时':'支持 LRC、SRT 和纯文本',"pick('lyrics',0)")+
+ const info=lines.length?track.lyricSource+' · '+lines.length+' 行 · '+(track.approx?'纯文本估时':'同步时间轴'):'支持 LRC、SRT 和纯文本';
+ const other=track.manualLyrics&&track.embeddedLyrics&&(track.lyricSource==='导入歌词'?track.embeddedLyrics:track.manualLyrics);
+ panel('同步歌词',choice('up','导入歌词',info,"pick('lyrics',0)")+
+ (other?choice('swap','使用'+other.source,'保留两份歌词，可随时切换','toggleLyricsSource()'):'')+
  lines.map((x,i)=>`<button class="lyric-row ${i===active?'active':''}" onclick="jump(${x.start/1000});closeSheet()"><time>${time(x.start/1000)}</time><span>${esc(x.text)}</span></button>`).join(''));
  const row=$('options').querySelector('.lyric-row.active');
  if(row)row.scrollIntoView({block:'center'});
@@ -290,7 +338,7 @@ function sensitivityPanel(){
   <p class="privacy">数值越低，需要越大的声音才会被识别；实时测音和跟唱时也可直接在底部滑块调整。</p>`);
 }
 function deleteSong(){panel('确定删除这首歌？',item('删除','本机分析和关联录音将被删除，原文件不受影响','erase()'))}
-function erase(){const id=song.id;localStorage.removeItem('star:'+id);send('pause');for(const x of entries())if(x.id===id||x.parent===id){Phone.remove(x.id);delete localStorage['delay'+x.id];delete localStorage['key'+x.id]}choose('demo')}
+function erase(){const id=song.id;localStorage.removeItem('star:'+id);localStorage.removeItem('embedded:'+id);send('pause');for(const x of entries())if(x.id===id||x.parent===id){Phone.remove(x.id);delete localStorage['delay'+x.id];delete localStorage['key'+x.id]}choose('demo')}
 function stats(){
  const bins=new Map();
  for(const {n,end,start} of track.notes)bins.set(n,(bins.get(n)||0)+end-start);
